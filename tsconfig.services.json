@@ -1,0 +1,22 @@
+{
+  "//": "Focused type-check for the src/services/* data-access layer. The repo's main jsconfig.json predates it and carries ~400 legacy JSX type errors; this keeps the new typed surface honest on its own. Run: npm run typecheck:services",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": { "@/*": ["./src/*"] },
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["esnext", "dom"],
+    "target": "esnext",
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": false,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "verbatimModuleSyntax": false
+  },
+  "include": ["src/services/**/*.ts"]
+}

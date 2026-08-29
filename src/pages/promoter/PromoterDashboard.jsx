@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import {
+  listPromoterProfiles, createPromoterProfile, updatePromoterProfile, listArtists,
+} from '@/services/artists';
+import { listEvents, createEvent as createEventRecord, createEventArtist } from '@/services/events';
+import { listVenues } from '@/services/venues';
+import { uploadFile } from '@/services/storage';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { Image } from '@/components/ui/image';
 import StatusPill from '@/components/StatusPill';
@@ -31,10 +36,10 @@ export default function PromoterDashboard() {
     setLoading(true);
     try {
       const [p, e, v, a] = await Promise.all([
-        base44.entities.PromoterProfile.filter({ user_id: user.id }, '-created_date', 5),
-        base44.entities.Event.filter({ promoter_id: user.id }, '-start_time', 50),
-        base44.entities.Venue.list('-created_date', 100),
-        base44.entities.Artist.list('-created_date', 100),
+        listPromoterProfiles({ where: { user_id: user.id }, sort: '-created_date', limit: 5 }),
+        listEvents({ where: { promoter_id: user.id }, sort: '-start_time', limit: 50 }),
+        listVenues({ sort: '-created_date', limit: 100 }),
+        listArtists({ sort: '-created_date', limit: 100 }),
       ]);
       if (p[0]) { setProfile(p[0]); setForm({ organization_name: p[0].organization_name || '', bio: p[0].bio || '', city: p[0].city || '', photo_url: p[0].photo_url || '', contact_email: p[0].contact_email || '', contact_phone: p[0].contact_phone || '' }); }
       setEvents(e); setVenues(v); setArtists(a);
@@ -46,14 +51,14 @@ export default function PromoterDashboard() {
   if (user.role !== 'promoter' && user.role !== 'admin' && user.primary_role !== 'promoter' && !(user.roles || []).includes('promoter')) return <div className="p-6"><EmptyState title="Promoter access required" icon={Megaphone} /></div>;
 
   const set = (k, v) => setForm(s => ({ ...s, [k]: v }));
-  const onPhoto = async (e) => { const f = e.target.files?.[0]; if (!f) return; const { file_url } = await base44.integrations.Core.UploadFile({ file: f }); set('photo_url', file_url); };
+  const onPhoto = async (e) => { const f = e.target.files?.[0]; if (!f) return; const { file_url } = await uploadFile(f); set('photo_url', file_url); };
 
   const save = async () => {
     setSaving(true);
     try {
       const payload = { ...form, user_id: user.id, user_name: user.display_name || user.email };
-      if (profile) await base44.entities.PromoterProfile.update(profile.id, payload);
-      else await base44.entities.PromoterProfile.create({ ...payload, verified: false, verification_status: 'none' });
+      if (profile) await updatePromoterProfile(profile.id, payload);
+      else await createPromoterProfile({ ...payload, verified: false, verification_status: 'none' });
       setEditing(false); await load();
     } finally { setSaving(false); }
   };
@@ -61,7 +66,7 @@ export default function PromoterDashboard() {
   const createEvent = async () => {
     if (!evForm.title || !evForm.start_time) return;
     const venue = venues.find(v => v.id === evForm.venue_id);
-    await base44.entities.Event.create({
+    await createEventRecord({
       title: evForm.title, venue_id: evForm.venue_id || undefined, venue_name: venue?.name,
       promoter_id: user.id, start_time: new Date(evForm.start_time).toISOString(),
       music_genre: evForm.music_genre, description: evForm.description, status: 'scheduled',
@@ -74,7 +79,7 @@ export default function PromoterDashboard() {
     if (!linkEventId || !linkArtistId) return;
     const a = artists.find(x => x.id === linkArtistId);
     // always created as pending — the artist must confirm. Prevents false claims.
-    await base44.entities.EventArtist.create({ event_id: linkEventId, artist_id: linkArtistId, artist_name: a?.stage_name, status: 'pending', role: 'performer', requested_at: new Date().toISOString() });
+    await createEventArtist({ event_id: linkEventId, artist_id: linkArtistId, artist_name: a?.stage_name, status: 'pending', role: 'performer', requested_at: new Date().toISOString() });
     setLinkEventId(''); setLinkArtistId('');
   };
 

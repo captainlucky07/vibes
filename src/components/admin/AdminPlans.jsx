@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { listSubscriptionPlans, updateSubscriptionPlan } from '@/services/subscriptions';
 import { Loader2, Save } from 'lucide-react';
 
 const input = "w-full px-3 py-2 rounded-xl bg-secondary/60 border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary";
@@ -13,7 +13,7 @@ export default function AdminPlans() {
   const load = async () => {
     setLoading(true);
     try {
-      const p = await base44.entities.SubscriptionPlan.list('sort_order', 50);
+      const p = await listSubscriptionPlans({ sort: 'sort_order', limit: 50 });
       setPlans(p);
       const d = {};
       p.forEach(pl => d[pl.id] = { price_zar: pl.price_zar, name: pl.name, features: (pl.features || []).join('\n'), status: pl.status, max_events: pl.max_events || 0, featured_slots: pl.featured_slots || 0, analytics_access: !!pl.analytics_access, priority_support: !!pl.priority_support });
@@ -26,7 +26,7 @@ export default function AdminPlans() {
     setSaving(s => ({ ...s, [plan.id]: true }));
     try {
       const d = drafts[plan.id];
-      await base44.entities.SubscriptionPlan.update(plan.id, {
+      await updateSubscriptionPlan(plan.id, {
         price_zar: Number(d.price_zar), name: d.name, status: d.status,
         features: d.features.split('\n').map(f => f.trim()).filter(Boolean),
         max_events: Number(d.max_events) || 0, featured_slots: Number(d.featured_slots) || 0,

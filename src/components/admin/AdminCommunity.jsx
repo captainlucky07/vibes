@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { listCommunityEvents, updateCommunityEvent } from '@/services/events';
 import StatusPill from '@/components/StatusPill';
 import EmptyState from '@/components/EmptyState';
 import { Users, Flag, Trash2, RotateCcw, Loader2 } from 'lucide-react';
@@ -12,7 +12,7 @@ export default function AdminCommunity() {
   const load = async () => {
     setLoading(true);
     try {
-      const e = await base44.entities.CommunityEvent.list('-created_date', 200);
+      const e = await listCommunityEvents({ sort: '-created_date', limit: 200 });
       setEvents(e);
     } finally { setLoading(false); }
   };
@@ -20,7 +20,7 @@ export default function AdminCommunity() {
 
   const setStatus = async (ev, status) => {
     setBusy(b => ({ ...b, [ev.id]: true }));
-    try { await base44.entities.CommunityEvent.update(ev.id, { status }); await load(); }
+    try { await updateCommunityEvent(ev.id, { status }); await load(); }
     finally { setBusy(b => ({ ...b, [ev.id]: false })); }
   };
 

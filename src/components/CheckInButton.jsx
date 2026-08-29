@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { base44 } from '@/api/base44Client';
+import { checkIn } from '@/services/checkins';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { QrCode, CheckCircle2 } from 'lucide-react';
 
@@ -18,12 +18,8 @@ export default function CheckInButton({ venueId, venueName, eventId, eventName, 
     setBusy(true);
     setError('');
     try {
-      const res = await base44.functions.invoke('awardCheckInCoins', {
-        venue_id: venueId,
-        event_id: eventId || undefined,
-      });
-      if (res?.data?.error) throw new Error(res.data.error);
-      setAwarded(res?.data?.coins_awarded || 0);
+      const res = await checkIn({ venueId, eventId: eventId || undefined });
+      setAwarded(res?.coins_awarded || 0);
       setDone(true);
       refetch();
     } catch (e) {

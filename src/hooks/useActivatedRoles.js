@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { base44 } from '@/api/base44Client';
+import { businesses, venues, artists } from '@/services';
 import { useCurrentUser } from './useCurrentUser';
 
 // Determines which platform roles a user is actually permitted to use, based on
@@ -16,17 +16,17 @@ export function useActivatedRoles() {
     queryKey: ['activatedRoles', user?.id],
     enabled: !!user,
     queryFn: async () => {
-      const [bizApps, venues, artists, promoters, staff] = await Promise.all([
-        base44.entities.BusinessApplication.filter({ owner_id: user.id }, '-created_date', 10).catch(() => []),
-        base44.entities.Venue.filter({ owner_id: user.id }, '-created_date', 10).catch(() => []),
-        base44.entities.Artist.filter({ user_id: user.id }, '-created_date', 5).catch(() => []),
-        base44.entities.PromoterProfile.filter({ user_id: user.id }, '-created_date', 5).catch(() => []),
-        base44.entities.StaffProfile.filter({ user_id: user.id }, '-created_date', 5).catch(() => []),
+      const [bizApps, ownedVenues, artistRows, promoters, staff] = await Promise.all([
+        businesses.listBusinessApplications({ where: { owner_id: user.id }, sort: '-created_date', limit: 10 }).catch(() => []),
+        venues.listVenues({ where: { owner_id: user.id }, sort: '-created_date', limit: 10 }).catch(() => []),
+        artists.listArtists({ where: { user_id: user.id }, sort: '-created_date', limit: 5 }).catch(() => []),
+        artists.listPromoterProfiles({ where: { user_id: user.id }, sort: '-created_date', limit: 5 }).catch(() => []),
+        artists.listStaffProfiles({ where: { user_id: user.id }, sort: '-created_date', limit: 5 }).catch(() => []),
       ]);
       const declared = user.roles || [];
       const isAdmin = user.role === 'admin';
-      const isBusiness = bizApps.length > 0 || venues.length > 0;
-      const isDj = declared.includes('dj') || artists.length > 0;
+      const isBusiness = bizApps.length > 0 || ownedVenues.length > 0;
+      const isDj = declared.includes('dj') || artistRows.length > 0;
       const isPromoter = declared.includes('promoter') || promoters.length > 0;
       const isStaff = declared.includes('staff') || staff.length > 0;
       const roles = ['user'];
@@ -35,7 +35,7 @@ export function useActivatedRoles() {
       if (isPromoter) roles.push('promoter');
       if (isStaff) roles.push('staff');
       if (isAdmin) roles.push('admin');
-      return { roles, isAdmin, isBusiness, isDj, isPromoter, isStaff, bizApps, venues };
+      return { roles, isAdmin, isBusiness, isDj, isPromoter, isStaff, bizApps, venues: ownedVenues };
     },
     staleTime: 30000,
   });

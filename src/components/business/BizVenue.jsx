@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { updateVenue } from '@/services/venues';
+import { uploadFile } from '@/services/storage';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { Image } from '@/components/ui/image';
 import { useToast } from '@/components/ui/use-toast';
@@ -28,20 +29,20 @@ export default function BizVenue({ venue, onSaved }) {
 
   const upload = async (e, key) => {
     const f = e.target.files?.[0]; if (!f) return;
-    const { file_url } = await base44.integrations.Core.UploadFile({ file: f });
+    const { file_url } = await uploadFile(f);
     set(key, file_url);
   };
   const uploadPhotos = async (e) => {
     const files = Array.from(e.target.files || []);
     for (const f of files) {
-      const { file_url } = await base44.integrations.Core.UploadFile({ file: f });
+      const { file_url } = await uploadFile(f);
       set('photos', [...form.photos, file_url]);
     }
   };
   const uploadVideos = async (e) => {
     const files = Array.from(e.target.files || []);
     for (const f of files) {
-      const { file_url } = await base44.integrations.Core.UploadFile({ file: f });
+      const { file_url } = await uploadFile(f);
       set('videos', [...form.videos, file_url]);
     }
   };
@@ -49,7 +50,7 @@ export default function BizVenue({ venue, onSaved }) {
   const save = async () => {
     setSaving(true);
     try {
-      await base44.entities.Venue.update(venue.id, {
+      await updateVenue(venue.id, {
         ...form,
         lat: form.lat === '' ? undefined : Number(form.lat),
         lng: form.lng === '' ? undefined : Number(form.lng),

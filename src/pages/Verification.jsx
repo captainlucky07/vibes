@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { listBusinessApplications } from '@/services/businesses';
+import {
+  listArtists, updateArtist,
+  listPromoterProfiles, updatePromoterProfile,
+  listStaffProfiles, updateStaffProfile,
+} from '@/services/artists';
+import { listVerificationDocuments } from '@/services/verification';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import StatusPill from '@/components/StatusPill';
 import EmptyState from '@/components/EmptyState';
@@ -22,11 +28,11 @@ export default function Verification() {
     setLoading(true);
     try {
       const [b, a, p, s, d] = await Promise.all([
-        base44.entities.BusinessApplication.filter({ owner_id: user.id }, '-created_date', 5).catch(() => []),
-        base44.entities.Artist.filter({ user_id: user.id }, '-created_date', 5).catch(() => []),
-        base44.entities.PromoterProfile.filter({ user_id: user.id }, '-created_date', 5).catch(() => []),
-        base44.entities.StaffProfile.filter({ user_id: user.id }, '-created_date', 5).catch(() => []),
-        base44.entities.VerificationDocument.filter({ owner_id: user.id }, '-created_date', 50).catch(() => []),
+        listBusinessApplications({ where: { owner_id: user.id }, sort: '-created_date', limit: 5 }).catch(() => []),
+        listArtists({ where: { user_id: user.id }, sort: '-created_date', limit: 5 }).catch(() => []),
+        listPromoterProfiles({ where: { user_id: user.id }, sort: '-created_date', limit: 5 }).catch(() => []),
+        listStaffProfiles({ where: { user_id: user.id }, sort: '-created_date', limit: 5 }).catch(() => []),
+        listVerificationDocuments({ where: { owner_id: user.id }, sort: '-created_date', limit: 50 }).catch(() => []),
       ]);
       setBizApp(b[0] || null); setArtist(a[0] || null); setPromoter(p[0] || null); setStaff(s[0] || null); setDocs(d);
     } finally { setLoading(false); }
@@ -38,9 +44,9 @@ export default function Verification() {
   const apply = async (type) => {
     setBusy(true);
     try {
-      if (type === 'artist' && artist) await base44.entities.Artist.update(artist.id, { verification_status: 'pending' });
-      if (type === 'promoter' && promoter) await base44.entities.PromoterProfile.update(promoter.id, { verification_status: 'pending' });
-      if (type === 'staff' && staff) await base44.entities.StaffProfile.update(staff.id, { verification_status: 'pending' });
+      if (type === 'artist' && artist) await updateArtist(artist.id, { verification_status: 'pending' });
+      if (type === 'promoter' && promoter) await updatePromoterProfile(promoter.id, { verification_status: 'pending' });
+      if (type === 'staff' && staff) await updateStaffProfile(staff.id, { verification_status: 'pending' });
       await load();
     } finally { setBusy(false); }
   };

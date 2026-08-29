@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { createBusinessApplication, updateBusinessApplication } from '@/services/businesses';
+import { createVenue } from '@/services/venues';
+import { uploadFile } from '@/services/storage';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { Image } from '@/components/ui/image';
 import DocUpload from '@/components/DocUpload';
@@ -29,18 +31,18 @@ export default function BusinessRegister() {
 
   const onLogo = async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
-    const { file_url } = await base44.integrations.Core.UploadFile({ file: f });
+    const { file_url } = await uploadFile(f);
     set('logo_url', file_url);
   };
   const onCover = async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
-    const { file_url } = await base44.integrations.Core.UploadFile({ file: f });
+    const { file_url } = await uploadFile(f);
     set('cover_url', file_url);
   };
   const onPhotos = async (e) => {
     const files = Array.from(e.target.files || []);
     for (const f of files) {
-      const { file_url } = await base44.integrations.Core.UploadFile({ file: f });
+      const { file_url } = await uploadFile(f);
       set('photos', [...form.photos, file_url]);
     }
   };
@@ -50,9 +52,9 @@ export default function BusinessRegister() {
     setSaving(true);
     try {
       if (appId) {
-        await base44.entities.BusinessApplication.update(appId, form);
+        await updateBusinessApplication(appId, form);
       } else {
-        const app = await base44.entities.BusinessApplication.create({
+        const app = await createBusinessApplication({
           owner_id: user.id, owner_name: user.display_name || user.email, owner_email: user.email,
           status: 'draft', ...form,
         });
@@ -68,17 +70,17 @@ export default function BusinessRegister() {
       const now = new Date().toISOString();
       let id = appId;
       if (!id) {
-        const app = await base44.entities.BusinessApplication.create({ owner_id: user.id, owner_name: user.display_name || user.email, owner_email: user.email, ...form, status: 'draft' });
+        const app = await createBusinessApplication({ owner_id: user.id, owner_name: user.display_name || user.email, owner_email: user.email, ...form, status: 'draft' });
         id = app.id; setAppId(id);
       }
-      await base44.entities.BusinessApplication.update(id, { status: 'submitted', submitted_at: now, ...form });
+      await updateBusinessApplication(id, { status: 'submitted', submitted_at: now, ...form });
       // create an unverified venue so the owner can start managing immediately
-      const venue = await base44.entities.Venue.create({
+      const venue = await createVenue({
         name: form.business_name, type: form.business_type, city: form.city, address: form.address,
         description: form.description, logo_url: form.logo_url, cover_url: form.cover_url, owner_id: user.id,
         verified: false, vibe_score: 0, follower_count: 0, subscription_tier: 'free', photos: form.photos,
       });
-      await base44.entities.BusinessApplication.update(id, { venue_id: venue.id });
+      await updateBusinessApplication(id, { venue_id: venue.id });
       // Full reload so the role guard re-evaluates with the new business application/venue.
       window.location.href = '/business';
     } finally { setSaving(false); }

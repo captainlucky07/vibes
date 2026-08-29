@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { getEvent, updateEvent, listEventArtists } from '@/services/events';
+import { getVenue } from '@/services/venues';
+import { getArtist } from '@/services/artists';
+import { listCheckIns } from '@/services/checkins';
 import { Image } from '@/components/ui/image';
 import FollowButton from '@/components/FollowButton';
 import CheckInButton from '@/components/CheckInButton';
@@ -24,21 +27,21 @@ export default function EventDetail() {
   useEffect(() => {
     (async () => {
       try {
-        const ev = await base44.entities.Event.get(id);
+        const ev = await getEvent(id);
         setEvent(ev);
         const [v, ea, ci] = await Promise.all([
-          ev.venue_id ? base44.entities.Venue.get(ev.venue_id).catch(() => null) : null,
-          base44.entities.EventArtist.filter({ event_id: id }, '-created_date', 30),
-          base44.entities.CheckIn.filter({ event_id: id }, '-created_date', 50),
+          ev.venue_id ? getVenue(ev.venue_id).catch(() => null) : null,
+          listEventArtists({ where: { event_id: id }, sort: '-created_date', limit: 30 }),
+          listCheckIns({ where: { event_id: id }, sort: '-created_date', limit: 50 }),
         ]);
         setVenue(v); setLineup(ea); setCheckInCount(ci.length);
         const aIds = [...new Set(ea.map(x => x.artist_id))];
-        const a = await Promise.all(aIds.map(aid => base44.entities.Artist.get(aid).catch(() => null)));
+        const a = await Promise.all(aIds.map(aid => getArtist(aid).catch(() => null)));
         setArtists(a.filter(Boolean));
         // Count a real view once per visit.
         if (!viewed.current && ev) {
           viewed.current = true;
-          base44.entities.Event.update(id, { views: (ev.views || 0) + 1 }).catch(() => {});
+          updateEvent(id, { views: (ev.views || 0) + 1 }).catch(() => {});
         }
       } finally { setLoading(false); }
     })();

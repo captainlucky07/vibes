@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { listStaffProfiles, updateStaffProfile, respondStaffAssociation } from '@/services/artists';
 import { Image } from '@/components/ui/image';
 import StatusPill from '@/components/StatusPill';
 import EmptyState from '@/components/EmptyState';
@@ -15,20 +15,20 @@ export default function BizStaff({ venue }) {
   const load = async () => {
     setLoading(true);
     try {
-      setStaff(await base44.entities.StaffProfile.filter({ venue_id: venue.id }, '-created_date', 100));
+      setStaff(await listStaffProfiles({ where: { venue_id: venue.id }, sort: '-created_date', limit: 100 }));
     } finally { setLoading(false); }
   };
   useEffect(() => { load(); }, [venue.id]);
 
   const respond = async (id, action) => {
     setBusy(b => ({ ...b, [id]: true }));
-    try { await base44.functions.invoke('respondStaffAssociation', { staff_profile_id: id, action }); await load(); }
+    try { await respondStaffAssociation({ staffProfileId: id, action }); await load(); }
     catch (e) { toast({ title: 'Action failed', description: e?.message, variant: 'destructive' }); }
     finally { setBusy(b => ({ ...b, [id]: false })); }
   };
   const remove = async (s) => {
     setBusy(b => ({ ...b, [s.id]: true }));
-    try { await base44.entities.StaffProfile.update(s.id, { venue_id: '', venue_name: '', association_status: 'none' }); await load(); }
+    try { await updateStaffProfile(s.id, { venue_id: '', venue_name: '', association_status: 'none' }); await load(); }
     finally { setBusy(b => ({ ...b, [s.id]: false })); }
   };
 

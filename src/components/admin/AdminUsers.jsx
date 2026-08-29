@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
-import { adminSetUserStatus } from '@/api/profile';
+import { listUsers, adminSetUserStatus } from '@/services/profiles';
 import StatusPill from '@/components/StatusPill';
 import EmptyState from '@/components/EmptyState';
 import { Users, Ban, Check, Loader2, Search } from 'lucide-react';
@@ -13,7 +12,7 @@ export default function AdminUsers() {
 
   const load = async () => {
     setLoading(true);
-    try { setUsers(await base44.entities.User.list('-created_date', 200)); }
+    try { setUsers(await listUsers({ sort: '-created_date', limit: 200 })); }
     finally { setLoading(false); }
   };
   useEffect(() => { load(); }, []);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { listVenues, updateVenue } from '@/services/venues';
+import { listEvents, updateEvent } from '@/services/events';
 import { Image } from '@/components/ui/image';
 import StatusPill from '@/components/StatusPill';
 import EmptyState from '@/components/EmptyState';
@@ -15,8 +16,8 @@ export default function AdminFeatured() {
     setLoading(true);
     try {
       const [v, e] = await Promise.all([
-        base44.entities.Venue.list('-created_date', 100),
-        base44.entities.Event.list('-start_time', 100),
+        listVenues({ sort: '-created_date', limit: 100 }),
+        listEvents({ sort: '-start_time', limit: 100 }),
       ]);
       setVenues(v); setEvents(e);
     } finally { setLoading(false); }
@@ -25,12 +26,12 @@ export default function AdminFeatured() {
 
   const toggleVenue = async (v) => {
     setBusy(b => ({ ...b, ['v' + v.id]: true }));
-    try { await base44.entities.Venue.update(v.id, { featured: !v.featured }); await load(); }
+    try { await updateVenue(v.id, { featured: !v.featured }); await load(); }
     finally { setBusy(b => ({ ...b, ['v' + v.id]: false })); }
   };
   const toggleEvent = async (e) => {
     setBusy(b => ({ ...b, ['e' + e.id]: true }));
-    try { await base44.entities.Event.update(e.id, { featured: !e.featured }); await load(); }
+    try { await updateEvent(e.id, { featured: !e.featured }); await load(); }
     finally { setBusy(b => ({ ...b, ['e' + e.id]: false })); }
   };
 

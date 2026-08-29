@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { listBusinessApplications, updateBusinessApplication } from '@/services/businesses';
+import { updateVenue } from '@/services/venues';
+import { listVerificationDocuments, viewVerificationDoc } from '@/services/verification';
 import { Image } from '@/components/ui/image';
 import StatusPill from '@/components/StatusPill';
 import EmptyState from '@/components/EmptyState';
@@ -16,8 +18,8 @@ export default function AdminBusinessApps() {
     setLoading(true);
     try {
       const [a, allDocs] = await Promise.all([
-        base44.entities.BusinessApplication.list('-created_date', 200),
-        base44.entities.VerificationDocument.filter({ applicant_type: 'business' }, '-created_date', 200),
+        listBusinessApplications({ sort: '-created_date', limit: 200 }),
+        listVerificationDocuments({ where: { applicant_type: 'business' }, sort: '-created_date', limit: 200 }),
       ]);
       setApps(a);
       const map = {};
@@ -30,15 +32,15 @@ export default function AdminBusinessApps() {
   const act = async (app, status) => {
     setBusy(b => ({ ...b, [app.id]: true }));
     try {
-      await base44.entities.BusinessApplication.update(app.id, { status, admin_feedback: feedback[app.id] || '', reviewed_at: new Date().toISOString(), reviewed_by: 'admin' });
-      if (status === 'approved' && app.venue_id) await base44.entities.Venue.update(app.venue_id, { verified: true, verification_type: 'official_business' });
+      await updateBusinessApplication(app.id, { status, admin_feedback: feedback[app.id] || '', reviewed_at: new Date().toISOString(), reviewed_by: 'admin' });
+      if (status === 'approved' && app.venue_id) await updateVenue(app.venue_id, { verified: true, verification_type: 'official_business' });
       await load();
     } finally { setBusy(b => ({ ...b, [app.id]: false })); }
   };
 
   const viewDoc = async (docId) => {
-    const res = await base44.functions.invoke('viewVerificationDoc', { document_id: docId });
-    if (res.data?.signed_url) window.open(res.data.signed_url, '_blank');
+    const { signed_url } = await viewVerificationDoc(docId);
+    if (signed_url) window.open(signed_url, '_blank');
   };
 
   if (loading) return <div className="flex justify-center py-8"><Loader2 className="w-6 h-6 animate-spin text-muted-foreground" /></div>;

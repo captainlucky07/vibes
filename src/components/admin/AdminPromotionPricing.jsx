@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { listPromotionProducts, createPromotionProduct, updatePromotionProduct } from '@/services/promotions';
 import EmptyState from '@/components/EmptyState';
 import { Loader2, Save, Plus, Megaphone } from 'lucide-react';
 
@@ -25,7 +25,7 @@ export default function AdminPromotionPricing() {
   const load = async () => {
     setLoading(true);
     try {
-      const p = await base44.entities.PromotionProduct.list('sort_order', 50);
+      const p = await listPromotionProducts({ sort: 'sort_order', limit: 50 });
       setProducts(p);
       const d = {};
       p.forEach(x => d[x.id] = { name: x.name, price_zar: x.price_zar, billing_period: x.billing_period, limits: x.limits || '', status: x.status, sort_order: x.sort_order || 0 });
@@ -38,7 +38,7 @@ export default function AdminPromotionPricing() {
     setSaving(s => ({ ...s, [p.id]: true }));
     try {
       const d = drafts[p.id];
-      await base44.entities.PromotionProduct.update(p.id, {
+      await updatePromotionProduct(p.id, {
         name: d.name, price_zar: Number(d.price_zar), billing_period: d.billing_period, limits: d.limits, status: d.status, sort_order: Number(d.sort_order),
       });
       await load();
@@ -46,7 +46,7 @@ export default function AdminPromotionPricing() {
   };
   const add = async () => {
     const t = TYPES.find(x => x.code === newP.code);
-    await base44.entities.PromotionProduct.create({
+    await createPromotionProduct({
       code: newP.code, name: newP.name || t?.name || newP.code,
       price_zar: Number(newP.price_zar) || 0, billing_period: newP.billing_period, limits: newP.limits, status: 'active', sort_order: 0,
     });

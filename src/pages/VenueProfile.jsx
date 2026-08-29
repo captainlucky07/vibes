@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { getVenue } from '@/services/venues';
+import { listEvents } from '@/services/events';
+import { listPosts } from '@/services/posts';
+import { listReviews } from '@/services/reviews';
+import { listPromotions } from '@/services/promotions';
 import { Image } from '@/components/ui/image';
 import VibeBadge from '@/components/VibeBadge';
 import FollowButton from '@/components/FollowButton';
@@ -26,13 +30,13 @@ export default function VenueProfile() {
   useEffect(() => {
     (async () => {
       try {
-        const v = await base44.entities.Venue.get(id);
+        const v = await getVenue(id);
         setVenue(v);
         const [e, p, r, pr] = await Promise.all([
-          base44.entities.Event.filter({ venue_id: id }, '-start_time', 30),
-          base44.entities.Post.filter({ venue_id: id, status: 'active' }, '-created_date', 30),
-          base44.entities.Review.filter({ venue_id: id, status: 'active' }, '-created_date', 30),
-          base44.entities.Promotion.filter({ venue_id: id, status: 'active' }, '-created_date', 30),
+          listEvents({ where: { venue_id: id }, sort: '-start_time', limit: 30 }),
+          listPosts({ where: { venue_id: id, status: 'active' }, sort: '-created_date', limit: 30 }),
+          listReviews({ where: { venue_id: id, status: 'active' }, sort: '-created_date', limit: 30 }),
+          listPromotions({ where: { venue_id: id, status: 'active' }, sort: '-created_date', limit: 30 }),
         ]);
         setEvents(e); setPosts(p); setReviews(r); setPromos(pr);
       } finally { setLoading(false); }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { listEvents } from '@/services/events';
 import { Image } from '@/components/ui/image';
 import EmptyState from '@/components/EmptyState';
 import { GENRES } from '@/lib/nightlife';
@@ -38,7 +38,7 @@ export default function Events() {
 
   useEffect(() => {
     (async () => {
-      try { setEvents(await base44.entities.Event.list('-start_time', 80)); } finally { setLoading(false); }
+      try { setEvents(await listEvents({ sort: '-start_time', limit: 80 })); } finally { setLoading(false); }
     })();
   }, []);
 

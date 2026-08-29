@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import {
+  listArtists, updateArtist,
+  listPromoterProfiles, updatePromoterProfile,
+  listStaffProfiles, updateStaffProfile,
+  respondStaffAssociation,
+} from '@/services/artists';
 import { Image } from '@/components/ui/image';
 import StatusPill from '@/components/StatusPill';
 import EmptyState from '@/components/EmptyState';
@@ -14,9 +19,9 @@ export default function AdminVerifications() {
     setLoading(true);
     try {
       const [a, p, s] = await Promise.all([
-        base44.entities.Artist.list('-created_date', 200),
-        base44.entities.PromoterProfile.list('-created_date', 200),
-        base44.entities.StaffProfile.list('-created_date', 200),
+        listArtists({ sort: '-created_date', limit: 200 }),
+        listPromoterProfiles({ sort: '-created_date', limit: 200 }),
+        listStaffProfiles({ sort: '-created_date', limit: 200 }),
       ]);
       const list = [
         ...a.filter(x => x.verification_status === 'pending').map(x => ({ ...x, _type: 'artist', _label: x.stage_name, _sub: x.city, _icon: Music2 })),
@@ -31,18 +36,21 @@ export default function AdminVerifications() {
   const act = async (item, action) => {
     setBusy(b => ({ ...b, [item.id + item._type]: true }));
     try {
-      const entity = item._type === 'artist' ? base44.entities.Artist : item._type === 'promoter' ? base44.entities.PromoterProfile : base44.entities.StaffProfile;
+      const updateProfile = (patch) =>
+        item._type === 'artist' ? updateArtist(item.id, patch)
+          : item._type === 'promoter' ? updatePromoterProfile(item.id, patch)
+            : updateStaffProfile(item.id, patch);
       if (action === 'approve') {
         if (item._type === 'staff') {
-          await base44.functions.invoke('respondStaffAssociation', { staff_profile_id: item.id, action: 'approve' });
+          await respondStaffAssociation({ staffProfileId: item.id, action: 'approve' });
         } else {
-          await entity.update(item.id, { verification_status: 'verified', verified: true });
+          await updateProfile({ verification_status: 'verified', verified: true });
         }
       } else if (action === 'reject') {
-        if (item._type === 'staff') await base44.functions.invoke('respondStaffAssociation', { staff_profile_id: item.id, action: 'reject' });
-        else await entity.update(item.id, { verification_status: 'rejected' });
+        if (item._type === 'staff') await respondStaffAssociation({ staffProfileId: item.id, action: 'reject' });
+        else await updateProfile({ verification_status: 'rejected' });
       } else if (action === 'suspend') {
-        await entity.update(item.id, { verification_status: 'suspended', verified: false });
+        await updateProfile({ verification_status: 'suspended', verified: false });
       }
       await load();
     } finally { setBusy(b => ({ ...b, [item.id + item._type]: false })); }

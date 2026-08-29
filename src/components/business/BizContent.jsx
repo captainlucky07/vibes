@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { listPosts, createPost, updatePost } from '@/services/posts';
+import { uploadFile } from '@/services/storage';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { Image } from '@/components/ui/image';
 import EmptyState from '@/components/EmptyState';
@@ -24,7 +25,7 @@ export default function BizContent({ venue }) {
   const load = async () => {
     setLoading(true);
     try {
-      setPosts(await base44.entities.Post.filter({ venue_id: venue.id }, '-created_date', 100));
+      setPosts(await listPosts({ where: { venue_id: venue.id }, sort: '-created_date', limit: 100 }));
     } finally { setLoading(false); }
   };
   useEffect(() => { load(); }, [venue.id]);
@@ -34,7 +35,7 @@ export default function BizContent({ venue }) {
     if (!f) return;
     setUploading(true);
     try {
-      const { file_url } = await base44.integrations.Core.UploadFile({ file: f });
+      const { file_url } = await uploadFile(f);
       setForm(s => ({ ...s, media_url: file_url, type: f.type.startsWith('video') ? 'video' : 'photo' }));
     } finally { setUploading(false); }
   };
@@ -42,7 +43,7 @@ export default function BizContent({ venue }) {
   const create = async () => {
     if (!form.media_url && !form.caption) return;
     try {
-      await base44.entities.Post.create({
+      await createPost({
         user_id: user.id,
         user_name: venue.name,
         user_avatar: venue.logo_url,
@@ -64,7 +65,7 @@ export default function BizContent({ venue }) {
 
   const setStatus = async (p, status) => {
     setBusy(b => ({ ...b, [p.id]: true }));
-    try { await base44.entities.Post.update(p.id, { status }); await load(); }
+    try { await updatePost(p.id, { status }); await load(); }
     catch (e) { toast({ title: 'Action failed', description: e?.message, variant: 'destructive' }); }
     finally { setBusy(b => ({ ...b, [p.id]: false })); }
   };

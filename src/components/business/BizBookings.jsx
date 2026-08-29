@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { listBookings, createBooking, updateBooking } from '@/services/bookings';
+import { listEvents } from '@/services/events';
+import { listStaffProfiles } from '@/services/artists';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import StatusPill from '@/components/StatusPill';
 import EmptyState from '@/components/EmptyState';
@@ -24,9 +26,9 @@ export default function BizBookings({ venue }) {
     setLoading(true);
     try {
       const [b, e, s] = await Promise.all([
-        base44.entities.Booking.filter({ venue_id: venue.id }, '-created_date', 100),
-        base44.entities.Event.filter({ venue_id: venue.id }, '-start_time', 50),
-        base44.entities.StaffProfile.filter({ venue_id: venue.id, association_status: 'approved' }, '-created_date', 50),
+        listBookings({ where: { venue_id: venue.id }, sort: '-created_date', limit: 100 }),
+        listEvents({ where: { venue_id: venue.id }, sort: '-start_time', limit: 50 }),
+        listStaffProfiles({ where: { venue_id: venue.id, association_status: 'approved' }, sort: '-created_date', limit: 50 }),
       ]);
       setBookings(b); setEvents(e); setStaff(s);
     } finally { setLoading(false); }
@@ -39,7 +41,7 @@ export default function BizBookings({ venue }) {
     if (!form.customer_name || !form.date) return;
     const ev = events.find(x => x.id === form.event_id);
     const sm = staff.find(x => x.id === form.preferred_staff_id);
-    await base44.entities.Booking.create({
+    await createBooking({
       venue_id: venue.id, venue_name: venue.name, venue_owner_id: user.id,
       customer_name: form.customer_name, customer_phone: form.customer_phone,
       date: form.date, time: form.time, event_id: form.event_id || undefined, event_name: ev?.title,
@@ -53,7 +55,7 @@ export default function BizBookings({ venue }) {
   };
   const setStatus = async (b, status) => {
     setBusy(x => ({ ...x, [b.id]: true }));
-    try { await base44.entities.Booking.update(b.id, { status }); await load(); }
+    try { await updateBooking(b.id, { status }); await load(); }
     finally { setBusy(x => ({ ...x, [b.id]: false })); }
   };
 

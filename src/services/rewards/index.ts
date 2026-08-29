@@ -1,0 +1,7 @@
+import { resolve } from '../_backend';
+import * as base44 from './base44';
+import supabase from './supabase';
+
+export type { RewardTransaction } from './types';
+
+export const { listRewardTransactions } = resolve('rewards', { base44, supabase });

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { listVenues } from '@/services/venues';
+import { listEvents } from '@/services/events';
+import { listArtists } from '@/services/artists';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { Image } from '@/components/ui/image';
 import VibeBadge from '@/components/VibeBadge';
@@ -43,9 +45,9 @@ export default function Discover() {
     (async () => {
       try {
         const [v, e, a] = await Promise.all([
-          base44.entities.Venue.list('-vibe_score', 80),
-          base44.entities.Event.list('-start_time', 80),
-          base44.entities.Artist.list('-follower_count', 40),
+          listVenues({ sort: '-vibe_score', limit: 80 }),
+          listEvents({ sort: '-start_time', limit: 80 }),
+          listArtists({ sort: '-follower_count', limit: 40 }),
         ]);
         setVenues(v); setEvents(e); setArtists(a);
       } finally { setLoading(false); }

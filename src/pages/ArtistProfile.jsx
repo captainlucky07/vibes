@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { getArtist } from '@/services/artists';
+import { listEventArtists, getEvent } from '@/services/events';
 import { Image } from '@/components/ui/image';
 import FollowButton from '@/components/FollowButton';
 import EmptyState from '@/components/EmptyState';
@@ -18,11 +19,11 @@ export default function ArtistProfile() {
   useEffect(() => {
     (async () => {
       try {
-        const a = await base44.entities.Artist.get(id);
+        const a = await getArtist(id);
         setArtist(a);
-        const ea = await base44.entities.EventArtist.filter({ artist_id: id }, '-created_date', 50);
+        const ea = await listEventArtists({ where: { artist_id: id }, sort: '-created_date', limit: 50 });
         const confirmed = ea.filter(x => x.status === 'confirmed');
-        const evs = await Promise.all(confirmed.map(x => base44.entities.Event.get(x.event_id).catch(() => null)));
+        const evs = await Promise.all(confirmed.map(x => getEvent(x.event_id).catch(() => null)));
         setEvents(evs.filter(Boolean));
       } finally { setLoading(false); }
     })();

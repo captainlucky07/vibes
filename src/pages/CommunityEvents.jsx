@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { listCommunityEvents, createCommunityEvent } from '@/services/events';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import EmptyState from '@/components/EmptyState';
 import { Users, Plus, X, Calendar, MapPin, ShieldCheck, Info } from 'lucide-react';
@@ -26,7 +26,7 @@ export default function CommunityEvents() {
   const load = async () => {
     setLoading(true);
     try {
-      const e = await base44.entities.CommunityEvent.list('-start_time', 100);
+      const e = await listCommunityEvents({ sort: '-start_time', limit: 100 });
       setEvents(e);
     } finally { setLoading(false); }
   };
@@ -37,7 +37,7 @@ export default function CommunityEvents() {
     if (!form.title || !form.start_time) return;
     setSaving(true);
     try {
-      await base44.entities.CommunityEvent.create({
+      await createCommunityEvent({
         creator_id: user.id, creator_name: user.display_name || user.email,
         title: form.title, event_type: form.event_type, start_time: new Date(form.start_time).toISOString(),
         location_text: form.location_text, description: form.description, capacity: form.capacity ? Number(form.capacity) : undefined,

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { listEvents, updateEvent, createEvent, listEventArtists, createEventArtist } from '@/services/events';
+import { listArtists } from '@/services/artists';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { Image } from '@/components/ui/image';
 import StatusPill from '@/components/StatusPill';
@@ -23,12 +24,12 @@ export default function BizEvents({ venue }) {
     setLoading(true);
     try {
       const [e, a] = await Promise.all([
-        base44.entities.Event.filter({ venue_id: venue.id }, '-start_time', 100),
-        base44.entities.Artist.list('-created_date', 200),
+        listEvents({ where: { venue_id: venue.id }, sort: '-start_time', limit: 100 }),
+        listArtists({ sort: '-created_date', limit: 200 }),
       ]);
       setEvents(e); setArtists(a);
       const ls = {};
-      await Promise.all(e.map(async ev => { ls[ev.id] = await base44.entities.EventArtist.filter({ event_id: ev.id }, '-created_date', 30); }));
+      await Promise.all(e.map(async ev => { ls[ev.id] = await listEventArtists({ where: { event_id: ev.id }, sort: '-created_date', limit: 30 }); }));
       setLineups(ls);
     } finally { setLoading(false); }
   };
@@ -38,18 +39,18 @@ export default function BizEvents({ venue }) {
 
   const setStatus = async (ev, publication_status) => {
     setBusy(b => ({ ...b, [ev.id]: true }));
-    try { await base44.entities.Event.update(ev.id, { publication_status }); await load(); }
+    try { await updateEvent(ev.id, { publication_status }); await load(); }
     finally { setBusy(b => ({ ...b, [ev.id]: false })); }
   };
   const duplicate = async (ev) => {
     const { id, created_date, updated_date, created_by_id, ...rest } = ev;
-    await base44.entities.Event.create({ ...rest, title: `${ev.title} (copy)`, publication_status: 'draft', views: 0, saves: 0, shares: 0 });
+    await createEvent({ ...rest, title: `${ev.title} (copy)`, publication_status: 'draft', views: 0, saves: 0, shares: 0 });
     await load();
   };
   const sendRequest = async (ev, artist) => {
     setBusy(b => ({ ...b, [`req-${ev.id}`]: true }));
     try {
-      await base44.entities.EventArtist.create({ event_id: ev.id, artist_id: artist.id, artist_name: artist.stage_name, status: 'pending', role: 'performer', requested_at: new Date().toISOString() });
+      await createEventArtist({ event_id: ev.id, artist_id: artist.id, artist_name: artist.stage_name, status: 'pending', role: 'performer', requested_at: new Date().toISOString() });
       await load();
     } finally { setBusy(b => ({ ...b, [`req-${ev.id}`]: false })); }
   };

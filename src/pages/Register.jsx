@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { base44 } from "@/api/base44Client";
+import { register as registerUser, verifyOtp, setToken, resendOtp, loginWithProvider } from "@/services/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -42,7 +42,7 @@ export default function Register() {
     setError("");
     setLoading(true);
     try {
-      await base44.auth.register({ email, password });
+      await registerUser({ email, password });
       setStep("otp");
     } catch (err) {
       setError(err.message || "Registration failed");
@@ -55,8 +55,8 @@ export default function Register() {
     setError("");
     setLoading(true);
     try {
-      const res = await base44.auth.verifyOtp({ email, otpCode: otp });
-      if (res?.access_token) base44.auth.setToken(res.access_token);
+      const res = await verifyOtp({ email, otpCode: otp });
+      if (res?.access_token) setToken(res.access_token);
       // `primary_role` is a UI hint for which dashboard to open. It does NOT
       // grant capability — real access is derived from owned records
       // (see functions/updateMyProfile.js + useActivatedRoles). Platform role
@@ -80,9 +80,9 @@ export default function Register() {
   };
 
   const resend = async () => {
-    try { await base44.auth.resendOtp(email); toast({ title: "Code sent" }); } catch (e) { setError(e.message); }
+    try { await resendOtp(email); toast({ title: "Code sent" }); } catch (e) { setError(e.message); }
   };
-  const google = () => base44.auth.loginWithProvider("google", safeReturnTo());
+  const google = () => loginWithProvider("google", safeReturnTo());
 
   if (step === "otp") {
     return (

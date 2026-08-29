@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { uploadFile } from '@/services/storage';
+import { signOut } from '@/services/auth';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { Image } from '@/components/ui/image';
 import { GENRES } from '@/lib/nightlife';
@@ -35,7 +36,7 @@ export default function Settings() {
 
   const onAvatar = async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
-    const { file_url } = await base44.integrations.Core.UploadFile({ file: f });
+    const { file_url } = await uploadFile(f);
     set('avatar_url', file_url);
   };
 
@@ -55,7 +56,7 @@ export default function Settings() {
     setDeactivating(true);
     try {
       await deactivateMyAccount(reason);
-      await base44.auth.logout();
+      await signOut();
       window.location.href = '/login';
     } catch (e) {
       toast({ title: 'Could not deactivate', description: e?.message || 'Please try again.', variant: 'destructive' });

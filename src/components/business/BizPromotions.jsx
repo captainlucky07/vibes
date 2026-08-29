@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { listCampaigns, createCampaign, listPromotionProducts } from '@/services/promotions';
+import { listEvents } from '@/services/events';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import StatusPill from '@/components/StatusPill';
 import EmptyState from '@/components/EmptyState';
@@ -37,9 +38,9 @@ export default function BizPromotions({ venue }) {
     setLoading(true);
     try {
       const [c, p, e] = await Promise.all([
-        base44.entities.Campaign.filter({ business_user_id: user.id }, '-created_date', 50),
-        base44.entities.PromotionProduct.filter({ status: 'active' }, 'sort_order', 50),
-        base44.entities.Event.filter({ venue_id: venue.id }, '-start_time', 30),
+        listCampaigns({ where: { business_user_id: user.id }, sort: '-created_date', limit: 50 }),
+        listPromotionProducts({ where: { status: 'active' }, sort: 'sort_order', limit: 50 }),
+        listEvents({ where: { venue_id: venue.id }, sort: '-start_time', limit: 30 }),
       ]);
       setCampaigns(c); setProducts(p); setEvents(e);
     } finally { setLoading(false); }
@@ -48,7 +49,7 @@ export default function BizPromotions({ venue }) {
 
   const create = async () => {
     const product = products.find(p => p.code === form.campaign_type) || TYPES.find(t => t.code === form.campaign_type);
-    await base44.entities.Campaign.create({
+    await createCampaign({
       business_user_id: user.id, venue_id: venue.id, venue_name: venue.name,
       event_id: form.event_id || undefined, event_name: events.find(x => x.id === form.event_id)?.title,
       campaign_type: form.campaign_type, objective: form.objective,

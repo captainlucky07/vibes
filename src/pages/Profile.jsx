@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { listFollows } from '@/services/follows';
+import { listCheckIns } from '@/services/checkins';
+import { listPosts } from '@/services/posts';
+import { listRewardTransactions } from '@/services/rewards';
+import { listVenues } from '@/services/venues';
+import { listArtists } from '@/services/artists';
+import { listEvents } from '@/services/events';
+import { signOut } from '@/services/auth';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { Image } from '@/components/ui/image';
 import { formatDistanceToNow } from 'date-fns';
@@ -28,13 +35,13 @@ export default function Profile() {
     if (!user) return;
     (async () => {
       const [f, c, p, tx, v, a, e] = await Promise.all([
-        base44.entities.Follow.filter({ follower_id: user.id }, '-created_date', 200),
-        base44.entities.CheckIn.filter({ user_id: user.id }, '-created_date', 50),
-        base44.entities.Post.filter({ user_id: user.id }, '-created_date', 50),
-        base44.entities.RewardTransaction.filter({ user_id: user.id }, '-created_date', 50),
-        base44.entities.Venue.list('-created_date', 100),
-        base44.entities.Artist.list('-created_date', 100),
-        base44.entities.Event.list('-start_time', 100),
+        listFollows({ where: { follower_id: user.id }, sort: '-created_date', limit: 200 }),
+        listCheckIns({ where: { user_id: user.id }, sort: '-created_date', limit: 50 }),
+        listPosts({ where: { user_id: user.id }, sort: '-created_date', limit: 50 }),
+        listRewardTransactions({ where: { user_id: user.id }, sort: '-created_date', limit: 50 }),
+        listVenues({ sort: '-created_date', limit: 100 }),
+        listArtists({ sort: '-created_date', limit: 100 }),
+        listEvents({ sort: '-start_time', limit: 100 }),
       ]);
       setFollows(f); setCheckins(c); setPosts(p); setCoins(tx); setVenues(v); setArtists(a); setEvents(e);
     })();
@@ -91,7 +98,7 @@ export default function Profile() {
           <RoleBtn icon={Settings} label="Settings" onClick={() => nav('/settings')} />
         </div>
         {roles.length > 1 && <div className="mt-3"><RoleSwitcher roles={roles} /></div>}
-        <button onClick={async () => { await base44.auth.logout(); window.location.href = '/login'; }} className="w-full mt-2 py-2.5 rounded-xl bg-secondary/60 border border-border text-sm font-semibold">Log out</button>
+        <button onClick={async () => { await signOut(); window.location.href = '/login'; }} className="w-full mt-2 py-2.5 rounded-xl bg-secondary/60 border border-border text-sm font-semibold">Log out</button>
       </div>
 
       <div className="flex gap-1 px-4 mt-5 border-b border-border overflow-x-auto no-scrollbar">

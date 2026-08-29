@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { uploadPrivateFile } from '@/services/storage';
+import { createVerificationDocument } from '@/services/verification';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { UploadCloud, Loader2, FileText } from 'lucide-react';
 
@@ -13,8 +14,8 @@ export default function DocUpload({ applicantType, applicationId, documentType, 
     if (!f) return;
     setUploading(true);
     try {
-      const { file_uri } = await base44.integrations.Core.UploadPrivateFile({ file: f });
-      const doc = await base44.entities.VerificationDocument.create({
+      const { file_uri } = await uploadPrivateFile(f);
+      const doc = await createVerificationDocument({
         owner_id: user.id,
         applicant_type: applicantType,
         application_id: applicationId,

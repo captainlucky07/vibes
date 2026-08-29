@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { updateEvent, createEvent } from '@/services/events';
+import { uploadFile } from '@/services/storage';
 import { Image } from '@/components/ui/image';
 import { GENRES } from '@/lib/nightlife';
 import { X, Loader2, UploadCloud, Plus } from 'lucide-react';
@@ -22,8 +23,8 @@ export default function EventEditor({ venue, event, onClose, onSaved }) {
   const [saving, setSaving] = useState(false);
   const set = (k, v) => setForm(s => ({ ...s, [k]: v }));
 
-  const onFlyer = async (e) => { const f = e.target.files?.[0]; if (!f) return; const { file_url } = await base44.integrations.Core.UploadFile({ file: f }); set('flyer_url', file_url); };
-  const onPhotos = async (e) => { const files = Array.from(e.target.files || []); for (const f of files) { const { file_url } = await base44.integrations.Core.UploadFile({ file: f }); set('photos', [...form.photos, file_url]); } };
+  const onFlyer = async (e) => { const f = e.target.files?.[0]; if (!f) return; const { file_url } = await uploadFile(f); set('flyer_url', file_url); };
+  const onPhotos = async (e) => { const files = Array.from(e.target.files || []); for (const f of files) { const { file_url } = await uploadFile(f); set('photos', [...form.photos, file_url]); } };
 
   const save = async () => {
     if (!form.title || !form.start_time) return;
@@ -40,8 +41,8 @@ export default function EventEditor({ venue, event, onClose, onSaved }) {
         has_tables: form.has_tables, price_from: form.price_from === '' ? undefined : Number(form.price_from),
         publication_status: form.publication_status, status: 'scheduled',
       };
-      if (event) await base44.entities.Event.update(event.id, payload);
-      else await base44.entities.Event.create(payload);
+      if (event) await updateEvent(event.id, payload);
+      else await createEvent(payload);
       onSaved();
     } finally { setSaving(false); }
   };

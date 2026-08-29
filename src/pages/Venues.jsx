@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { listVenues } from '@/services/venues';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { Image } from '@/components/ui/image';
 import VibeBadge from '@/components/VibeBadge';
@@ -35,7 +35,7 @@ export default function Venues() {
 
   useEffect(() => {
     (async () => {
-      try { setVenues(await base44.entities.Venue.list('-vibe_score', 80)); } finally { setLoading(false); }
+      try { setVenues(await listVenues({ sort: '-vibe_score', limit: 80 })); } finally { setLoading(false); }
     })();
   }, []);
 

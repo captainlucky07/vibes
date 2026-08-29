@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { listPosts, createPost, createLike, deleteLikes } from '@/services/posts';
+import { listComments, createComment } from '@/services/comments';
+import { listVenues } from '@/services/venues';
+import { uploadFile } from '@/services/storage';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { Image } from '@/components/ui/image';
 import { formatDistanceToNow } from 'date-fns';
@@ -21,15 +24,15 @@ function PostCard({ post, user, onLike, onComment }) {
     if (!user) return;
     if (liked) {
       setLiked(false); setLikeCount(c => c - 1);
-      await base44.entities.Like.deleteMany({ user_id: user.id, post_id: post.id });
+      await deleteLikes({ userId: user.id, postId: post.id });
     } else {
       setLiked(true); setLikeCount(c => c + 1);
-      await base44.entities.Like.create({ user_id: user.id, post_id: post.id });
+      await createLike({ userId: user.id, postId: post.id });
     }
   };
 
   const loadComments = async () => {
-    const c = await base44.entities.Comment.filter({ post_id: post.id, status: 'active' }, '-created_date', 50);
+    const c = await listComments({ where: { post_id: post.id, status: 'active' }, sort: '-created_date', limit: 50 });
     setComments(c);
   };
   const toggleComments = () => {
@@ -38,7 +41,7 @@ function PostCard({ post, user, onLike, onComment }) {
   };
   const submitComment = async () => {
     if (!text.trim() || !user) return;
-    const c = await base44.entities.Comment.create({ post_id: post.id, user_id: user.id, user_name: user.full_name || user.email, user_avatar: user.avatar_url, text: text.trim() });
+    const c = await createComment({ post_id: post.id, user_id: user.id, user_name: user.full_name || user.email, user_avatar: user.avatar_url, text: text.trim() });
     setComments(prev => [c, ...prev]);
     setText('');
   };
@@ -108,8 +111,8 @@ export default function Activity() {
     setLoading(true);
     try {
       const [p, v] = await Promise.all([
-        base44.entities.Post.filter({ status: 'active' }, '-created_date', 30),
-        base44.entities.Venue.list('-created_date', 50),
+        listPosts({ where: { status: 'active' }, sort: '-created_date', limit: 30 }),
+        listVenues({ sort: '-created_date', limit: 50 }),
       ]);
       setPosts(p); setVenues(v);
     } finally { setLoading(false); }
@@ -121,7 +124,7 @@ export default function Activity() {
     if (!f) return;
     setBusy(true);
     try {
-      const { file_url } = await base44.integrations.Core.UploadFile({ file: f });
+      const { file_url } = await uploadFile(f);
       setMediaUrl(file_url);
     } finally { setBusy(false); }
   };
@@ -129,7 +132,7 @@ export default function Activity() {
   const submit = async () => {
     if (!user || (!caption && !mediaUrl)) return;
     const venue = venues.find(v => v.id === venueId);
-    await base44.entities.Post.create({
+    await createPost({
       user_id: user.id, user_name: user.full_name || user.email, user_avatar: user.avatar_url,
       type: mediaUrl ? 'photo' : 'checkin', media_url: mediaUrl, caption,
       venue_id: venueId || undefined, venue_name: venue?.name,

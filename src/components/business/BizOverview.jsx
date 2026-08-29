@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { listEvents } from '@/services/events';
+import { listBookings } from '@/services/bookings';
+import { listCampaigns } from '@/services/promotions';
+import { listStaffProfiles } from '@/services/artists';
+import { listBusinessSubscriptions } from '@/services/subscriptions';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import StatusPill from '@/components/StatusPill';
 import { Calendar, BookMarked, Megaphone, Users, CreditCard, Eye, TrendingUp, ArrowRight } from 'lucide-react';
@@ -17,11 +21,11 @@ export default function BizOverview({ venue, bizApp, onJump }) {
     (async () => {
       try {
         const [e, b, c, s, bs] = await Promise.all([
-          base44.entities.Event.filter({ venue_id: venue.id }, '-start_time', 50),
-          base44.entities.Booking.filter({ venue_id: venue.id }, '-created_date', 50),
-          base44.entities.Campaign.filter({ business_user_id: user.id }, '-created_date', 50),
-          base44.entities.StaffProfile.filter({ venue_id: venue.id }, '-created_date', 50),
-          base44.entities.BusinessSubscription.filter({ business_user_id: user.id }, '-created_date', 5),
+          listEvents({ where: { venue_id: venue.id }, sort: '-start_time', limit: 50 }),
+          listBookings({ where: { venue_id: venue.id }, sort: '-created_date', limit: 50 }),
+          listCampaigns({ where: { business_user_id: user.id }, sort: '-created_date', limit: 50 }),
+          listStaffProfiles({ where: { venue_id: venue.id }, sort: '-created_date', limit: 50 }),
+          listBusinessSubscriptions({ where: { business_user_id: user.id }, sort: '-created_date', limit: 5 }),
         ]);
         setEvents(e); setBookings(b); setCampaigns(c); setStaff(s); setSub(bs[0] || null);
       } finally { setLoading(false); }

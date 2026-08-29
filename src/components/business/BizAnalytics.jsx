@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { listEvents } from '@/services/events';
+import { listPosts } from '@/services/posts';
+import { listCheckIns } from '@/services/checkins';
+import { listFollows } from '@/services/follows';
+import { listBookings } from '@/services/bookings';
+import { listCampaigns } from '@/services/promotions';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import EmptyState from '@/components/EmptyState';
 import { Eye, Heart, Share2, Bookmark, Users, Calendar, ImageIcon, BookMarked, Megaphone, TrendingUp, BarChart3 } from 'lucide-react';
@@ -13,12 +18,12 @@ export default function BizAnalytics({ venue }) {
     (async () => {
       try {
         const [events, posts, checkins, follows, bookings, campaigns] = await Promise.all([
-          base44.entities.Event.filter({ venue_id: venue.id }, '-start_time', 100),
-          base44.entities.Post.filter({ venue_id: venue.id, status: 'active' }, '-created_date', 100),
-          base44.entities.CheckIn.filter({ venue_id: venue.id }, '-created_date', 200),
-          base44.entities.Follow.filter({ target_type: 'venue', target_id: venue.id }, '-created_date', 200),
-          base44.entities.Booking.filter({ venue_id: venue.id }, '-created_date', 100),
-          base44.entities.Campaign.filter({ business_user_id: user.id, status: 'active' }, '-created_date', 50),
+          listEvents({ where: { venue_id: venue.id }, sort: '-start_time', limit: 100 }),
+          listPosts({ where: { venue_id: venue.id, status: 'active' }, sort: '-created_date', limit: 100 }),
+          listCheckIns({ where: { venue_id: venue.id }, sort: '-created_date', limit: 200 }),
+          listFollows({ where: { target_type: 'venue', target_id: venue.id }, sort: '-created_date', limit: 200 }),
+          listBookings({ where: { venue_id: venue.id }, sort: '-created_date', limit: 100 }),
+          listCampaigns({ where: { business_user_id: user.id, status: 'active' }, sort: '-created_date', limit: 50 }),
         ]);
         setData({
           followers: follows.length, events: events.length, posts: posts.length, checkins: checkins.length,

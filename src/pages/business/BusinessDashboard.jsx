@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { listVenues } from '@/services/venues';
+import { listBusinessApplications } from '@/services/businesses';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { Image } from '@/components/ui/image';
 import StatusPill from '@/components/StatusPill';
@@ -43,8 +44,8 @@ export default function BusinessDashboard() {
     setLoading(true);
     try {
       const [v, ba] = await Promise.all([
-        base44.entities.Venue.filter({ owner_id: user.id }, '-created_date', 10),
-        base44.entities.BusinessApplication.filter({ owner_id: user.id }, '-created_date', 5),
+        listVenues({ where: { owner_id: user.id }, sort: '-created_date', limit: 10 }),
+        listBusinessApplications({ where: { owner_id: user.id }, sort: '-created_date', limit: 5 }),
       ]);
       setVenue(v[0] || null);
       setBizApp(ba[0] || null);
@@ -79,7 +80,7 @@ export default function BusinessDashboard() {
     );
   }
 
-  const reload = async () => { const v = await base44.entities.Venue.filter({ owner_id: user.id }, '-created_date', 10); setVenue(v[0] || null); };
+  const reload = async () => { const v = await listVenues({ where: { owner_id: user.id }, sort: '-created_date', limit: 10 }); setVenue(v[0] || null); };
 
   return (
     <div className="pb-10 animate-fade-in">

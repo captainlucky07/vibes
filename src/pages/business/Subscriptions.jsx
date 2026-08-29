@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import {
+  listSubscriptionPlans, listBusinessSubscriptions,
+  createBusinessSubscription, updateBusinessSubscription,
+} from '@/services/subscriptions';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import StatusPill from '@/components/StatusPill';
 import { CreditCard, ArrowLeft, Check, Loader2, Sparkles } from 'lucide-react';
@@ -18,8 +21,8 @@ export default function Subscriptions() {
     setLoading(true);
     try {
       const [p, s] = await Promise.all([
-        base44.entities.SubscriptionPlan.list('sort_order', 50),
-        base44.entities.BusinessSubscription.filter({ business_user_id: user.id }, '-created_date', 5),
+        listSubscriptionPlans({ sort: 'sort_order', limit: 50 }),
+        listBusinessSubscriptions({ where: { business_user_id: user.id }, sort: '-created_date', limit: 5 }),
       ]);
       setPlans(p); setSub(s[0] || null);
     } finally { setLoading(false); }
@@ -31,8 +34,8 @@ export default function Subscriptions() {
   const requestUpgrade = async (plan) => {
     setRequesting(plan.id);
     try {
-      if (sub) await base44.entities.BusinessSubscription.update(sub.id, { plan_id: plan.id, plan_code: plan.code, plan_name: plan.name, status: 'requested', requested_at: new Date().toISOString() });
-      else await base44.entities.BusinessSubscription.create({ business_user_id: user.id, plan_id: plan.id, plan_code: plan.code, plan_name: plan.name, status: 'requested', requested_at: new Date().toISOString() });
+      if (sub) await updateBusinessSubscription(sub.id, { plan_id: plan.id, plan_code: plan.code, plan_name: plan.name, status: 'requested', requested_at: new Date().toISOString() });
+      else await createBusinessSubscription({ business_user_id: user.id, plan_id: plan.id, plan_code: plan.code, plan_name: plan.name, status: 'requested', requested_at: new Date().toISOString() });
       await load();
     } finally { setRequesting(null); }
   };

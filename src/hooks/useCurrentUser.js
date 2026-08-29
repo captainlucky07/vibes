@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { base44 } from '@/api/base44Client';
+import { auth, follows } from '@/services';
 
 export function useCurrentUser() {
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: ['me'],
-    queryFn: async () => { try { return await base44.auth.me(); } catch { return null; } },
+    queryFn: async () => { try { return await auth.getCurrentUser(); } catch { return null; } },
     staleTime: 20000,
   });
   const refetch = () => qc.invalidateQueries({ queryKey: ['me'] });
@@ -17,13 +17,13 @@ export function useFollows(targetType) {
   const q = useQuery({
     queryKey: ['follows', targetType, user?.id],
     enabled: !!user,
-    queryFn: () => base44.entities.Follow.filter({ follower_id: user.id, target_type: targetType }, '-created_date', 200),
+    queryFn: () => follows.listFollows({ where: { follower_id: user.id, target_type: targetType }, sort: '-created_date', limit: 200 }),
     staleTime: 20000,
   });
   const ids = new Set((q.data || []).map(f => f.target_id));
   const toggle = async (targetId, willFollow) => {
-    if (willFollow) await base44.entities.Follow.create({ follower_id: user.id, target_type: targetType, target_id: targetId });
-    else await base44.entities.Follow.deleteMany({ follower_id: user.id, target_type: targetType, target_id: targetId });
+    if (willFollow) await follows.createFollow({ follower_id: user.id, target_type: targetType, target_id: targetId });
+    else await follows.deleteFollows({ follower_id: user.id, target_type: targetType, target_id: targetId });
     q.refetch();
   };
   return { ids, toggle, loading: q.isLoading };

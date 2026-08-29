@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { getTonightFeed } from '@/services/tonight';
+import { updateMyProfile } from '@/services/profiles';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
-import { updateMyProfile } from '@/api/profile';
 import SectionHeader from '@/components/SectionHeader';
 import SectionEmpty from '@/components/tonight/SectionEmpty';
 import TonightHeader from '@/components/tonight/TonightHeader';
@@ -40,16 +40,10 @@ export default function Home() {
     (async () => {
       setLoadError(false);
       try {
-        const [v, e, ea, a, p, c] = await Promise.all([
-          base44.entities.Venue.list('-vibe_score', 60),
-          base44.entities.Event.list('-start_time', 80),
-          base44.entities.EventArtist.list('-created_date', 120),
-          base44.entities.Artist.list('-follower_count', 40),
-          base44.entities.Post.filter({ status: 'active' }, '-created_date', 24),
-          base44.entities.CheckIn.list('-created_date', 100),
-        ]);
+        const feed = await getTonightFeed({ city: user?.city || 'Pretoria' });
         if (cancelled) return;
-        setVenues(v); setEvents(e); setEventArtists(ea); setArtists(a); setPosts(p); setCheckIns(c);
+        setVenues(feed.venues); setEvents(feed.events); setEventArtists(feed.eventArtists);
+        setArtists(feed.artists); setPosts(feed.posts); setCheckIns(feed.checkIns);
       } catch {
         // Never silently degrade the landing screen to "nothing on tonight".
         if (!cancelled) setLoadError(true);

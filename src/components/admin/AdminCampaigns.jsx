@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { base44 } from '@/api/base44Client';
+import { listCampaigns, updateCampaign } from '@/services/promotions';
 import StatusPill from '@/components/StatusPill';
 import EmptyState from '@/components/EmptyState';
 import { Loader2, Megaphone, Check, X, Pause, Play, CheckCircle2 } from 'lucide-react';
@@ -15,7 +15,7 @@ export default function AdminCampaigns() {
   const load = async () => {
     setLoading(true);
     try {
-      const c = await base44.entities.Campaign.list('-created_date', 200);
+      const c = await listCampaigns({ sort: '-created_date', limit: 200 });
       setCampaigns(c);
       const f = {}; c.forEach(x => f[x.id] = x.admin_feedback || '');
       setFeedback(f);
@@ -25,7 +25,7 @@ export default function AdminCampaigns() {
 
   const act = async (c, status) => {
     setBusy(b => ({ ...b, [c.id]: true }));
-    try { await base44.entities.Campaign.update(c.id, { status, admin_feedback: feedback[c.id] || '' }); await load(); }
+    try { await updateCampaign(c.id, { status, admin_feedback: feedback[c.id] || '' }); await load(); }
     finally { setBusy(b => ({ ...b, [c.id]: false })); }
   };
 

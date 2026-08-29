@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { listArtists, createArtist, updateArtist } from '@/services/artists';
+import { listEventArtists, respondEventArtist } from '@/services/events';
+import { uploadFile } from '@/services/storage';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { Image } from '@/components/ui/image';
 import StatusPill from '@/components/StatusPill';
@@ -26,11 +28,11 @@ export default function ArtistDashboard() {
     if (!user) return;
     setLoading(true);
     try {
-      const a = await base44.entities.Artist.filter({ user_id: user.id }, '-created_date', 5);
+      const a = await listArtists({ where: { user_id: user.id }, sort: '-created_date', limit: 5 });
       if (a[0]) {
         setArtist(a[0]);
         setForm({ stage_name: a[0].stage_name || '', bio: a[0].bio || '', city: a[0].city || '', genres: a[0].genres || [], photo_url: a[0].photo_url || '', sample_links: (a[0].sample_links || []).join(', ') });
-        const ea = await base44.entities.EventArtist.filter({ artist_id: a[0].id }, '-created_date', 30);
+        const ea = await listEventArtists({ where: { artist_id: a[0].id }, sort: '-created_date', limit: 30 });
         setEvents(ea);
       }
     } finally { setLoading(false); }
@@ -42,22 +44,21 @@ export default function ArtistDashboard() {
 
   const set = (k, v) => setForm(s => ({ ...s, [k]: v }));
   const toggleGenre = g => set('genres', form.genres.includes(g) ? form.genres.filter(x => x !== g) : [...form.genres, g]);
-  const onPhoto = async (e) => { const f = e.target.files?.[0]; if (!f) return; const { file_url } = await base44.integrations.Core.UploadFile({ file: f }); set('photo_url', file_url); };
+  const onPhoto = async (e) => { const f = e.target.files?.[0]; if (!f) return; const { file_url } = await uploadFile(f); set('photo_url', file_url); };
 
   const save = async () => {
     setSaving(true);
     try {
       const payload = { ...form, sample_links: form.sample_links.split(',').map(s => s.trim()).filter(Boolean), user_id: user.id };
-      if (artist) await base44.entities.Artist.update(artist.id, payload);
-      else await base44.entities.Artist.create({ ...payload, verified: false, verification_status: 'none', follower_count: 0 });
+      if (artist) await updateArtist(artist.id, payload);
+      else await createArtist({ ...payload, verified: false, verification_status: 'none', follower_count: 0 });
       setEditing(false); await load();
     } finally { setSaving(false); }
   };
   const respondBooking = async (ea, action) => {
     setBusyB(b => ({ ...b, [ea.id]: true }));
     try {
-      const res = await base44.functions.invoke('respondEventArtist', { event_artist_id: ea.id, action });
-      if (res?.data?.error) throw new Error(res.data.error);
+      await respondEventArtist({ eventArtistId: ea.id, action });
       await load();
     } finally { setBusyB(b => ({ ...b, [ea.id]: false })); }
   };

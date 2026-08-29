@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { listUsers } from '@/services/profiles';
+import { listVenues } from '@/services/venues';
+import { listEvents, listCommunityEvents } from '@/services/events';
+import { listArtists } from '@/services/artists';
+import { listPosts } from '@/services/posts';
+import { listCheckIns } from '@/services/checkins';
+import { listRewardTransactions } from '@/services/rewards';
+import { listBusinessApplications } from '@/services/businesses';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import EmptyState from '@/components/EmptyState';
 import AdminBusinessApps from '@/components/admin/AdminBusinessApps';
@@ -36,15 +43,15 @@ export default function AdminDashboard() {
     (async () => {
       try {
         const [u, v, e, a, p, c, tx, ba, ce] = await Promise.all([
-          base44.entities.User.list('-created_date', 200),
-          base44.entities.Venue.list('-created_date', 200),
-          base44.entities.Event.list('-created_date', 200),
-          base44.entities.Artist.list('-created_date', 200),
-          base44.entities.Post.list('-created_date', 200),
-          base44.entities.CheckIn.list('-created_date', 200),
-          base44.entities.RewardTransaction.list('-created_date', 200),
-          base44.entities.BusinessApplication.list('-created_date', 200),
-          base44.entities.CommunityEvent.list('-created_date', 200),
+          listUsers({ sort: '-created_date', limit: 200 }),
+          listVenues({ sort: '-created_date', limit: 200 }),
+          listEvents({ sort: '-created_date', limit: 200 }),
+          listArtists({ sort: '-created_date', limit: 200 }),
+          listPosts({ sort: '-created_date', limit: 200 }),
+          listCheckIns({ sort: '-created_date', limit: 200 }),
+          listRewardTransactions({ sort: '-created_date', limit: 200 }),
+          listBusinessApplications({ sort: '-created_date', limit: 200 }),
+          listCommunityEvents({ sort: '-created_date', limit: 200 }),
         ]);
         setCounts({
           users: u.length, venues: v.length, events: e.length, artists: a.length,

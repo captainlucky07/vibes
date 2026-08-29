@@ -9,6 +9,7 @@
     "lint": "eslint . --quiet",
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc -p ./jsconfig.json",
+    "typecheck:services": "tsc -p ./tsconfig.services.json",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

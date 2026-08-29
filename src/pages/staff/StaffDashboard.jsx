@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { listStaffProfiles, createStaffProfile, updateStaffProfile } from '@/services/artists';
+import { listVenues } from '@/services/venues';
+import { uploadFile } from '@/services/storage';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { Image } from '@/components/ui/image';
 import StatusPill from '@/components/StatusPill';
@@ -28,8 +30,8 @@ export default function StaffDashboard() {
     setLoading(true);
     try {
       const [p, v] = await Promise.all([
-        base44.entities.StaffProfile.filter({ user_id: user.id }, '-created_date', 5),
-        base44.entities.Venue.list('-created_date', 200),
+        listStaffProfiles({ where: { user_id: user.id }, sort: '-created_date', limit: 5 }),
+        listVenues({ sort: '-created_date', limit: 200 }),
       ]);
       if (p[0]) { setProfile(p[0]); setForm({ full_name: p[0].full_name || '', bio: p[0].bio || '', experience_years: p[0].experience_years || 0, specialties: p[0].specialties || [], city: p[0].city || '', photo_url: p[0].photo_url || '' }); }
       setVenues(v);
@@ -42,14 +44,14 @@ export default function StaffDashboard() {
 
   const set = (k, v) => setForm(s => ({ ...s, [k]: v }));
   const toggleSpec = s => set('specialties', form.specialties.includes(s) ? form.specialties.filter(x => x !== s) : [...form.specialties, s]);
-  const onPhoto = async (e) => { const f = e.target.files?.[0]; if (!f) return; const { file_url } = await base44.integrations.Core.UploadFile({ file: f }); set('photo_url', file_url); };
+  const onPhoto = async (e) => { const f = e.target.files?.[0]; if (!f) return; const { file_url } = await uploadFile(f); set('photo_url', file_url); };
 
   const save = async () => {
     setSaving(true);
     try {
       const payload = { ...form, user_id: user.id, user_name: user.display_name || user.email };
-      if (profile) await base44.entities.StaffProfile.update(profile.id, payload);
-      else await base44.entities.StaffProfile.create({ ...payload, verified: false, verification_status: 'none', association_status: 'none' });
+      if (profile) await updateStaffProfile(profile.id, payload);
+      else await createStaffProfile({ ...payload, verified: false, verification_status: 'none', association_status: 'none' });
       setEditing(false); await load();
     } finally { setSaving(false); }
   };
@@ -59,7 +61,7 @@ export default function StaffDashboard() {
     setRequesting(true);
     try {
       const venue = venues.find(v => v.id === venueId);
-      await base44.entities.StaffProfile.update(profile.id, { venue_id: venueId, venue_name: venue?.name, association_status: 'pending' });
+      await updateStaffProfile(profile.id, { venue_id: venueId, venue_name: venue?.name, association_status: 'pending' });
       await load(); setVenueId('');
     } finally { setRequesting(false); }
   };

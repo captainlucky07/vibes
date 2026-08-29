@@ -1,0 +1,118 @@
+{
+  "name": "User",
+  "type": "object",
+  "properties": {
+    "role": {
+      "type": "string",
+      "enum": [
+        "user",
+        "venue_owner",
+        "restaurant_owner",
+        "promoter",
+        "dj",
+        "staff",
+        "advertiser",
+        "admin"
+      ],
+      "default": "user"
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "primary_role": {
+      "type": "string",
+      "enum": [
+        "user",
+        "business",
+        "dj",
+        "promoter",
+        "staff",
+        "admin"
+      ],
+      "default": "user"
+    },
+    "display_name": {
+      "type": "string"
+    },
+    "username": {
+      "type": "string"
+    },
+    "phone": {
+      "type": "string"
+    },
+    "date_of_birth": {
+      "type": "string",
+      "format": "date"
+    },
+    "city": {
+      "type": "string"
+    },
+    "bio": {
+      "type": "string"
+    },
+    "avatar_url": {
+      "type": "string"
+    },
+    "music_tastes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "nightlife_interests": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "budget_preference": {
+      "type": "string"
+    },
+    "lat": {
+      "type": "number"
+    },
+    "lng": {
+      "type": "number"
+    },
+    "coin_balance": {
+      "type": "number",
+      "default": 0
+    },
+    "is_verified": {
+      "type": "boolean",
+      "default": false
+    },
+    "verification_type": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "active",
+        "suspended",
+        "banned",
+        "deactivated"
+      ],
+      "default": "active"
+    },
+    "deactivation_reason": {
+      "type": "string"
+    }
+  },
+  "rls": {
+    "read": {},
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

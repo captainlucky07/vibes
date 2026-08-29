@@ -1,0 +1,142 @@
+{
+  "name": "Campaign",
+  "type": "object",
+  "properties": {
+    "business_user_id": {
+      "type": "string"
+    },
+    "venue_id": {
+      "type": "string"
+    },
+    "venue_name": {
+      "type": "string"
+    },
+    "event_id": {
+      "type": "string"
+    },
+    "event_name": {
+      "type": "string"
+    },
+    "post_id": {
+      "type": "string"
+    },
+    "campaign_type": {
+      "type": "string",
+      "enum": [
+        "boost_event",
+        "featured_tonight",
+        "featured_venue",
+        "local_spotlight",
+        "sponsored_offer",
+        "push_promotion",
+        "brand_campaign"
+      ]
+    },
+    "objective": {
+      "type": "string",
+      "enum": [
+        "views",
+        "event_interest",
+        "profile_visits",
+        "bookings"
+      ]
+    },
+    "budget": {
+      "type": "number",
+      "default": 0
+    },
+    "start_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "end_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "target_location": {
+      "type": "string"
+    },
+    "target_audience": {
+      "type": "string"
+    },
+    "music_preferences": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "age_target": {
+      "type": "string"
+    },
+    "product_code": {
+      "type": "string"
+    },
+    "product_name": {
+      "type": "string"
+    },
+    "price_zar": {
+      "type": "number",
+      "default": 0
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "pending_payment",
+        "active",
+        "paused",
+        "completed",
+        "rejected"
+      ],
+      "default": "draft"
+    },
+    "admin_feedback": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "business_user_id",
+    "campaign_type"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "data.business_user_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "create": {
+      "data.business_user_id": "{{user.id}}"
+    },
+    "update": {
+      "$or": [
+        {
+          "data.business_user_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "delete": {
+      "$or": [
+        {
+          "data.business_user_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    }
+  }
+}

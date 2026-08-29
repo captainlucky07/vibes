@@ -1,0 +1,98 @@
+{
+  "name": "BusinessSubscription",
+  "type": "object",
+  "properties": {
+    "business_user_id": {
+      "type": "string"
+    },
+    "venue_id": {
+      "type": "string"
+    },
+    "venue_name": {
+      "type": "string"
+    },
+    "plan_id": {
+      "type": "string"
+    },
+    "plan_code": {
+      "type": "string"
+    },
+    "plan_name": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "active",
+        "requested",
+        "trialing",
+        "cancelled",
+        "expired"
+      ],
+      "default": "requested"
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "renews_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "requested_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "billing_history": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "required": [
+    "business_user_id",
+    "plan_code"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "data.business_user_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "create": {
+      "data.business_user_id": "{{user.id}}"
+    },
+    "update": {
+      "$or": [
+        {
+          "data.business_user_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "delete": {
+      "$or": [
+        {
+          "data.business_user_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    }
+  }
+}

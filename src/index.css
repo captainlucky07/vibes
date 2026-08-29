@@ -1,0 +1,88 @@
+@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 240 25% 5%;
+    --foreground: 0 0% 96%;
+    --card: 240 22% 7%;
+    --card-foreground: 0 0% 96%;
+    --popover: 240 22% 8%;
+    --popover-foreground: 0 0% 96%;
+    --primary: 271 91% 65%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 16% 12%;
+    --secondary-foreground: 0 0% 96%;
+    --muted: 240 16% 12%;
+    --muted-foreground: 240 10% 62%;
+    --accent: 240 16% 14%;
+    --accent-foreground: 0 0% 96%;
+    --destructive: 0 72% 55%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 16% 15%;
+    --input: 240 16% 16%;
+    --ring: 271 91% 65%;
+    --gold: 38 95% 58%;
+    --magenta: 322 90% 60%;
+    --chart-1: 271 91% 65%;
+    --chart-2: 322 90% 60%;
+    --chart-3: 38 95% 58%;
+    --chart-4: 197 70% 50%;
+    --chart-5: 160 60% 45%;
+    --radius: 0.9rem;
+    --font-heading: 'Sora', ui-sans-serif, system-ui, sans-serif;
+    --font-body: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-display: 'Sora', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sidebar-background: 240 22% 7%;
+    --sidebar-foreground: 0 0% 96%;
+    --sidebar-primary: 271 91% 65%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 240 16% 14%;
+    --sidebar-accent-foreground: 0 0% 96%;
+    --sidebar-border: 240 16% 15%;
+    --sidebar-ring: 271 91% 65%;
+  }
+
+  .dark {
+    --background: 240 25% 5%;
+    --foreground: 0 0% 96%;
+    --card: 240 22% 7%;
+    --card-foreground: 0 0% 96%;
+    --popover: 240 22% 8%;
+    --popover-foreground: 0 0% 96%;
+    --primary: 271 91% 65%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 16% 12%;
+    --secondary-foreground: 0 0% 96%;
+    --muted: 240 16% 12%;
+    --muted-foreground: 240 10% 62%;
+    --accent: 240 16% 14%;
+    --accent-foreground: 0 0% 96%;
+    --destructive: 0 72% 55%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 16% 15%;
+    --input: 240 16% 16%;
+    --ring: 271 91% 65%;
+    --gold: 38 95% 58%;
+    --magenta: 322 90% 60%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-body antialiased;
+  }
+}
+
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  .text-balance { text-wrap: balance; }
+}

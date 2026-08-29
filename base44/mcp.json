@@ -1,0 +1,54 @@
+{
+  "auth": "oauth",
+  "tools": {
+    "functions": [
+      {
+        "name": "respond_staff_association",
+        "title": "Respond to staff association request",
+        "description": "Approve or reject a service staff member's request to associate with a venue. Only the venue owner or an admin may call this. Pass the staff profile id and either 'approve' or 'reject'.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "staff_profile_id": {
+              "type": "string",
+              "description": "The id of the StaffProfile record to act on."
+            },
+            "action": {
+              "type": "string",
+              "enum": ["approve", "reject"],
+              "description": "Whether to approve or reject the association request."
+            }
+          },
+          "required": ["staff_profile_id", "action"]
+        },
+        "handler": "respondStaffAssociation",
+        "annotations": {
+          "read_only_hint": false,
+          "destructive_hint": false,
+          "idempotent_hint": true
+        }
+      },
+      {
+        "name": "view_verification_doc",
+        "title": "View verification document",
+        "description": "Get a short-lived signed URL to view a verification document's uploaded file. Admin access only. Pass the VerificationDocument id.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "document_id": {
+              "type": "string",
+              "description": "The id of the VerificationDocument to view."
+            }
+          },
+          "required": ["document_id"]
+        },
+        "handler": "viewVerificationDoc",
+        "annotations": {
+          "read_only_hint": true,
+          "destructive_hint": false,
+          "idempotent_hint": true
+        }
+      }
+    ]
+  }
+}

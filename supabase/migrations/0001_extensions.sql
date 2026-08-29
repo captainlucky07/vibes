@@ -1,0 +1,21 @@
+-- VIBES Phase 1 · Step 1 — schema foundation
+-- Migration order is fixed by the numeric prefix (0001 … 0017) and is identical
+-- on local (supabase start), staging and production.
+--
+-- Extensions
+-- ----------
+-- gen_random_uuid() is in core PostgreSQL (>= 13). No extension is required and
+-- none is created here, so the migration set runs on the local stack, on
+-- Supabase, and against an in-process Postgres (the RLS test harness) unchanged.
+--
+-- Geospatial proximity ranking (cube + earthdistance + a GiST index on
+-- ll_to_earth(lat,lng)) is DEFERRED to the phase that moves Tonight ranking
+-- server-side. Until then venues(lat,lng) carries a plain btree index
+-- (see 0006_venues.sql). Enable geo then with:
+--
+--   create extension if not exists cube        with schema extensions;
+--   create extension if not exists earthdistance with schema extensions;
+--   create index venues_earth_idx on public.venues
+--     using gist (extensions.ll_to_earth(lat, lng));
+
+create schema if not exists extensions;

@@ -10,5 +10,6 @@ export type {
 export const {
   getCurrentUser, signOut, redirectToLogin, register, verifyOtp, setToken,
   resendOtp, loginWithProvider, loginWithEmailPassword, resetPassword,
-  requestPasswordReset, fetchAppPublicSettings, onAuthStateChange,
+  requestPasswordReset, fetchAppPublicSettings, onAuthStateChange, getSession,
+  establishRecoverySession,
 } = resolve('auth', { base44, supabase });

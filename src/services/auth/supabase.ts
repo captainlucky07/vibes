@@ -13,7 +13,7 @@
 import { getSupabase } from '../_supabase';
 import type {
   CurrentUser, RegisterInput, VerifyOtpInput, ResetPasswordInput,
-  AuthChangeHandler, AuthChangeEvent, Unsubscribe,
+  AuthChangeHandler, AuthChangeEvent, Unsubscribe, SessionInfo,
 } from './types';
 
 /* -------------------------------------------------------------------------- */
@@ -77,16 +77,20 @@ export async function getCurrentUser(): Promise<CurrentUser> {
   ]);
 
   const roles = (roleRows ?? []).map((r: { role: string }) => r.role);
+  const p = (profile ?? {}) as Record<string, unknown>;
 
   return {
-    ...(profile ?? {}),
+    ...p,
     id: user.id,
     email: user.email,
     email_confirmed: Boolean(user.email_confirmed_at),
     roles,
     role: roles.includes('admin') ? 'admin' : roles.includes('moderator') ? 'moderator' : undefined,
     // primary_role is a UI hint carried on the profile; leave it as stored.
-    primary_role: (profile?.primary_role as string | undefined) ?? 'user',
+    primary_role: (p.primary_role as string | undefined) ?? 'user',
+    // Components read `user.avatar_url`; the profiles column is `avatar_path`
+    // (a URL until storage migration). Expose it under the name the app uses.
+    avatar_url: (p.avatar_path as string | undefined) ?? (p.avatar_url as string | undefined),
   } as CurrentUser;
 }
 
@@ -177,27 +181,82 @@ export async function resendOtp(email: string): Promise<unknown> {
 /*  password reset                                                            */
 /* -------------------------------------------------------------------------- */
 
-/** Send a recovery email (`auth.resetPasswordForEmail`) pointing back at /reset-password. */
-export async function requestPasswordReset(email: string): Promise<unknown> {
-  const redirectTo = `${window.location.origin}/reset-password`;
+/**
+ * Send a recovery email (`auth.resetPasswordForEmail`). Defaults to
+ * `/reset-password`; the migration cutover passes `{ redirectPath:
+ * '/set-new-password' }` so the link lands on the "set your new password"
+ * screen. `redirectPath` is a single same-origin path — validated here.
+ */
+export async function requestPasswordReset(
+  email: string,
+  opts?: { redirectPath?: string },
+): Promise<unknown> {
+  const path = opts?.redirectPath && /^\/[A-Za-z0-9/_-]*$/.test(opts.redirectPath)
+    ? opts.redirectPath
+    : '/reset-password';
+  const redirectTo = `${window.location.origin}${path}`;
   const { data, error } = await getSupabase().auth.resetPasswordForEmail(email, { redirectTo });
   if (error) throw error;
   return data;
 }
 
 /**
- * Set a new password. The recovery link establishes a recovery session
- * (`detectSessionInUrl` consumes the hash / `PASSWORD_RECOVERY` event); if a
- * bare token_hash was passed instead, verify it first. Then `updateUser`.
+ * Turn a recovery link into a live session. The client runs `flowType: 'pkce'`
+ * (so OAuth is code-flow), which means it does NOT auto-consume the implicit
+ * `#access_token=…&type=recovery` fragment that GoTrue's email links use — we do
+ * it here. Also handles the `?token_hash=…&type=recovery` variant. Idempotent;
+ * scrubs the tokens from the URL. Returns the session, or null if there's
+ * nothing to establish.
  *
- * This is also the mechanism the later "set your new password" migration screen
- * will call — a migrated user has no usable password until they complete it.
+ * Called on mount by the "set your new password" screen so the form knows a
+ * recovery session is ready before the user submits.
+ */
+export async function establishRecoverySession(): Promise<SessionInfo | null> {
+  const sb = getSupabase();
+
+  const current = await getSession();
+  if (current) return current;
+
+  const url = new URL(window.location.href);
+  const hash = new URLSearchParams(url.hash.replace(/^#/, ''));
+  const accessToken = hash.get('access_token');
+  const refreshToken = hash.get('refresh_token');
+  const tokenHash = url.searchParams.get('token_hash') ?? url.searchParams.get('token');
+  const isRecovery = hash.get('type') === 'recovery' || url.searchParams.get('type') === 'recovery';
+
+  try {
+    if (accessToken && refreshToken) {
+      const { error } = await sb.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
+      if (error) throw error;
+    } else if (tokenHash && isRecovery) {
+      const { error } = await sb.auth.verifyOtp({ token_hash: tokenHash, type: 'recovery' });
+      if (error) throw error;
+    } else {
+      return null;
+    }
+  } finally {
+    // never leave tokens sitting in the address bar / history
+    if ((url.hash || tokenHash) && typeof window.history?.replaceState === 'function') {
+      window.history.replaceState({}, document.title, url.pathname + (isRecovery ? '' : url.search));
+    }
+  }
+  return getSession();
+}
+
+/**
+ * Set a new password on an established recovery / auth session. If no session
+ * exists yet, try to establish one from the URL first (`token_hash` legacy
+ * path). Then `updateUser`. No old password is ever involved.
+ *
+ * This is the mechanism the "set your new password" migration screen calls —
+ * a migrated user has no usable password until they complete it.
  */
 export async function resetPassword(input: ResetPasswordInput): Promise<unknown> {
   const sb = getSupabase();
   const { resetToken, newPassword } = input;
 
-  const { data: { session } } = await sb.auth.getSession();
+  let session = await getSession();
+  if (!session) session = await establishRecoverySession();
   if (!session && resetToken && resetToken !== 'recovery') {
     const { error: vErr } = await sb.auth.verifyOtp({ token_hash: resetToken, type: 'recovery' });
     if (vErr) throw vErr;
@@ -211,6 +270,19 @@ export async function resetPassword(input: ResetPasswordInput): Promise<unknown>
 /* -------------------------------------------------------------------------- */
 /*  session events + platform bootstrap                                       */
 /* -------------------------------------------------------------------------- */
+
+/**
+ * The current session as a {@link SessionInfo}, or null. Local read (no
+ * network) — after `detectSessionInUrl` has consumed a recovery / OAuth link
+ * this already reflects it, so a page can check "is a recovery session live?"
+ * without waiting for an event.
+ */
+export async function getSession(): Promise<SessionInfo | null> {
+  const { data: { session } } = await getSupabase().auth.getSession();
+  return session
+    ? { userId: session.user?.id, email: session.user?.email, expiresAt: session.expires_at }
+    : null;
+}
 
 /**
  * Subscribe to auth lifecycle events; returns an unsubscribe function.

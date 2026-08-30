@@ -14,7 +14,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:rls": "vitest run --config vitest.rls.config.ts",
-    "test:auth": "vitest run --config vitest.auth.config.ts"
+    "test:auth": "vitest run --config vitest.auth.config.ts",
+    "test:migration": "vitest run --config vitest.migration.config.ts"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.44",

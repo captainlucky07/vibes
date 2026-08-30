@@ -3,7 +3,7 @@ import { base44 } from '../_base44';
 import { appParams } from '@/lib/app-params';
 import type {
   CurrentUser, RegisterInput, VerifyOtpInput, ResetPasswordInput,
-  AuthChangeHandler, Unsubscribe,
+  AuthChangeHandler, Unsubscribe, SessionInfo,
 } from './types';
 
 /** Current authenticated user, or throws if unauthenticated (Base44 semantics). */
@@ -48,7 +48,10 @@ export async function resetPassword(input: ResetPasswordInput): Promise<unknown>
   return base44.auth.resetPassword(input);
 }
 
-export async function requestPasswordReset(email: string): Promise<unknown> {
+export async function requestPasswordReset(
+  email: string,
+  _opts?: { redirectPath?: string },
+): Promise<unknown> {
   return base44.auth.resetPasswordRequest(email);
 }
 
@@ -59,6 +62,18 @@ export async function requestPasswordReset(email: string): Promise<unknown> {
  */
 export function onAuthStateChange(_handler: AuthChangeHandler): Unsubscribe {
   return () => {};
+}
+
+/** Base44 exposes no session object; the migration screen that needs this is
+ *  Supabase-only, so under Base44 there is simply no session to report. */
+export async function getSession(): Promise<SessionInfo | null> {
+  return null;
+}
+
+/** Recovery-session handling is Supabase-only (the migration cutover). Base44's
+ *  reset flow goes through `resetPassword({ resetToken })` unchanged. */
+export async function establishRecoverySession(): Promise<SessionInfo | null> {
+  return null;
 }
 
 /**

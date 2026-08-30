@@ -1,0 +1,166 @@
+# VIBES — Base44 → Supabase user migration (Phase 1 Step 5)
+
+Staging-only tooling to recreate Base44 users in Supabase Auth **without moving
+the rest of the app**. Base44 stays the live backend. Nothing here runs in the
+browser; it is a Node CLI that uses the **service role** key (server-only).
+
+```
+scripts/migration/
+  export-users.mjs     one-time export from Base44  → JSON
+  migrate-users.mjs     dry-run / apply / reconcile  → Supabase (staging)
+  lib/
+    mapping.mjs          PURE Base44→Supabase field mapping (fully unit-tested)
+    config.mjs           env + the staging safety gate
+    supabase-admin.mjs    service-role client, paginated listUsers
+    migrate.mjs           idempotent per-user engine
+    reconcile.mjs         post-migration checks
+  __tests__/              npm run test:migration
+```
+
+---
+
+## What gets migrated (and what does NOT)
+
+| Migrated | Not migrated (later phases) |
+|---|---|
+| `auth.users` (via Admin API, **no password**) | passwords / password hashes — impossible; users set a new one |
+| `profiles` row (fields below) | venues, events, posts, businesses, bookings, storage, … |
+| one opening-balance `reward_ledger` row per positive balance | any other ledger history |
+| `user_roles` **admin** grant — only with `--confirm-admins` | `moderator` and every other Base44 `role`/`roles` value |
+
+### User mapping
+
+| Base44 | Supabase | Notes |
+|---|---|---|
+| `id` (v4 UUID) | `auth.users.id` — **reused as-is** | GoTrue admin `createUser` accepts a custom id (verified). |
+| `id` (not a UUID) | new GoTrue-assigned UUID | rare; `legacy_base44_id` still carries the original + it's listed in the run output and `mapping.json`. |
+| `id` (always) | `auth.users.app_metadata.legacy_base44_id` | identity is never lost even when the id changes. |
+| — | `auth.users.app_metadata.migration_version = "phase1-step5-v1"` | idempotency marker. |
+| `email` | `auth.users.email` (lower-cased, trimmed) | the natural key. Duplicate emails **abort** the run. |
+| email-confirmed state | `email_confirm` on create | read from `email_confirmed` / `email_verified` / `verified` if the export has a boolean; **otherwise assumed confirmed** (Base44 accounts are OTP-verified — blueprint §6). Verify against a real export before production. |
+| `display_name` \|\| `full_name` \|\| email local-part | `profiles.display_name` | `display_name` is `NOT NULL`. |
+| `username`, `phone`, `date_of_birth`, `city`, `bio` | same columns | |
+| `avatar_url` | `profiles.avatar_path` | value stays a URL until storage migration; `services/auth.getCurrentUser` re-exposes it as `user.avatar_url` so the app is unchanged. |
+| `music_tastes`, `nightlife_interests` | same `text[]` columns | |
+| `budget_preference`, `lat`, `lng`, `is_verified`, `verification_type`, `deactivation_reason` | same columns | |
+| `status` | `profiles.status` | invalid value → `active`. |
+| `primary_role` | `profiles.primary_role` | `'admin'` → `'user'` (the CHECK constraint has no `admin`); admin-ness goes to `user_roles`. Unknown value → `'user'`. |
+| `role` / `roles` containing `admin` | `user_roles(user_id, 'admin')` | **only** when `--confirm-admins` is passed (blueprint §9: "after manual confirm"). Otherwise imported as a normal user and listed in the pre-flight. |
+| `coin_balance` (> 0) | one `reward_ledger` row + `profiles.coin_balance` | `reason='adjustment'`, `ref_type='migration:opening_balance'`, `ref_id=<legacy uuid>`, `delta=balance`, `balance_after=balance`. The ledger is the source of truth; `profiles.coin_balance` mirrors it. |
+| `coin_balance` (0 / negative / non-numeric) | nothing | no ledger row, `coin_balance` stays `0`. |
+
+### `handle_new_user` and duplicate profiles
+
+Migration 0004's `on_auth_user_created` trigger fires on every `admin.createUser`
+and inserts a bare `profiles` row `ON CONFLICT (id) DO NOTHING`. The migration
+therefore **UPDATEs** that row — it never INSERTs a profile, so a second run
+cannot create a duplicate.
+
+---
+
+## Idempotency
+
+Re-running is safe. The engine keys off two independent guards:
+
+1. **`app_metadata.migration_version`** — a user that already carries the marker
+   is `skipped(already-migrated)`: no auth change, no profile change, no coins.
+   A user that exists (by email) *without* the marker is `resumed` (profile +
+   coins + marker finished).
+2. **`reward_ledger.ref_type = 'migration:opening_balance'`** — the opening row
+   is only inserted when none exists for that user. `reward_ledger` is
+   append-only (RLS + trigger), so this can only ever add, never double.
+
+Verified: two consecutive `--apply` runs leave `auth.users`, `profiles`,
+`reward_ledger` and `coin_balance` unchanged after the first.
+
+---
+
+## Staging procedure
+
+### 0. Prerequisites
+
+- The Supabase **staging** project exists and migrations `0001–0017` are pushed
+  (`supabase link --project-ref <ref>` → `supabase db push`), or a local stack
+  (`npx supabase start`).
+- You have the staging **service role** key and URL. Keep them in your shell env
+  or a local `.env.migration` (git-ignored) — never commit them, never a `VITE_`.
+
+### 1. Export from Base44 (once)
+
+```bash
+BASE44_APP_ID=<id> BASE44_ADMIN_TOKEN=<admin session token> \
+  node scripts/migration/export-users.mjs --out staging-users.json
+```
+
+Open `staging-users.json` and eyeball it. It contains no passwords.
+
+### 2. Dry run
+
+```bash
+MIGRATION_TARGET=staging \
+SUPABASE_URL=https://<ref>.supabase.co \
+SUPABASE_SERVICE_ROLE_KEY=<staging service role key> \
+  node scripts/migration/migrate-users.mjs --file staging-users.json
+```
+
+Reports: Base44 count, expected Supabase count, invalid/missing emails, users
+needing a generated UUID, duplicate emails, admin users, total opening coins,
+and how many auth users already exist. **Nothing is written.**
+
+Resolve anything flagged. Duplicate emails or an unsafe discrepancy will
+**abort** `--apply`.
+
+### 3. Apply
+
+```bash
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-users.mjs --file staging-users.json --apply [--confirm-admins]
+```
+
+Prints per-action tallies, notes (e.g. generated UUIDs), then the
+**reconciliation table** — every check must be `PASS` or the process exits 1.
+
+### 4. Send the "set your new password" links
+
+Each migrated user has no usable password. Generate recovery links (no SMTP
+needed) and distribute them via your comms channel, or run a batch
+`resetPasswordForEmail`:
+
+```bash
+# one link:
+node --input-type=module -e '
+  import { createClient } from "@supabase/supabase-js";
+  const a = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false }});
+  const { data } = await a.auth.admin.generateLink({ type: "recovery", email: "user@example.com",
+    options: { redirectTo: "https://<staging-app>/set-new-password" }});
+  console.log(data.properties.action_link);
+'
+```
+
+The link lands on **`/set-new-password`**, which:
+consumes the recovery token → shows the migration explanation → user picks a
+password → `services/auth.resetPassword` → dropped into the authenticated app.
+Subsequent logins use Supabase Auth. No password is ever displayed or logged.
+
+### 5. Re-run if needed
+
+Safe. Already-migrated users are skipped.
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5)
+
+- [ ] Staging migration reconciled clean and a sample of users completed the
+      "set your new password" flow and logged in.
+- [ ] Confirm the real Base44 export exposes an accurate email-confirmed field,
+      OR accept "all confirmed" and document it.
+- [ ] Manually review the admin list; decide `--confirm-admins`.
+- [ ] Comms drafted: email + in-app banner for the cutover week explaining the
+      one-time password reset. Google-OAuth users unaffected.
+- [ ] Production Supabase project has `0001–0017` pushed, `[auth.external.google]`
+      configured with real credentials, redirect URLs set.
+- [ ] `MIGRATION_TARGET` is intentionally **not** wired for production in this
+      tool — a production run is a deliberate, separately-approved step.
+- [ ] `VITE_BACKEND_auth` stays **unset in production** until the cutover is
+      approved. This step does not flip it.
+- [ ] Backup / export the production `auth.users` + `profiles` before any run.

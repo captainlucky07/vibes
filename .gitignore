@@ -12,6 +12,13 @@ dist-ssr
 .env.*
 !.env.example
 
+# Phase 1 Step 5 — user-migration artifacts (contain real user data / secrets)
+/staging-users.json
+/production-users.json
+scripts/migration/*.json
+scripts/migration/**/mapping.json
+.env.migration
+
 # Logs
 /logs
 *.log

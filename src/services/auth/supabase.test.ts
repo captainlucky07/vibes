@@ -44,6 +44,28 @@ describe('safeRedirectUrl (OAuth / recovery redirect allow-list)', () => {
   });
 });
 
+describe('no server secret is reachable from client auth code', () => {
+  it('the built bundle / auth source contains no service-role key or DB URL', async () => {
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const SECRET = /SERVICE_ROLE_KEY|service_role|SUPABASE_DB_URL|DATABASE_URL|JWT_SECRET/;
+    for (const f of ['src/services/_supabase.ts', 'src/services/auth/supabase.ts',
+      'src/services/auth/base44.ts', 'src/services/auth/index.ts', 'src/lib/AuthContext.jsx',
+      'src/pages/SetNewPassword.jsx', 'src/pages/ResetPassword.jsx']) {
+      const src = readFileSync(join(process.cwd(), f), 'utf8');
+      expect(src, `${f} must not reference a server secret`).not.toMatch(SECRET);
+    }
+    // the migration tooling must never be imported by anything under src/
+    const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
+      d.isDirectory() ? walk(join(dir, d.name)) : [join(dir, d.name)]);
+    for (const f of walk(join(process.cwd(), 'src'))) {
+      if (!/\.(ts|tsx|js|jsx)$/.test(f)) continue;
+      expect(readFileSync(f, 'utf8'), `${f} must not import the migration tooling`)
+        .not.toMatch(/scripts\/migration/);
+    }
+  });
+});
+
 /* ========================================================================== */
 /*  integration — needs `npx supabase start` (auto-skips otherwise)            */
 /* ========================================================================== */

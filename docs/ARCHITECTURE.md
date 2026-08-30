@@ -1,0 +1,348 @@
+# VIBES — architecture & migration guide
+
+This is the working reference for developing VIBES and for finishing its move off
+Base44. It is deliberately concise; the code and the migration files are the
+detail.
+
+- [1. Product & architecture](#1-product--architecture)
+- [2. The service seam](#2-the-service-seam)
+- [3. Supabase structure](#3-supabase-structure)
+- [4. Migration strategy](#4-migration-strategy)
+- [5. Security model](#5-security-model)
+- [6. Base44 exit plan](#6-base44-exit-plan)
+- [7. Testing requirements](#7-testing-requirements)
+- [8. Production cutover rules](#8-production-cutover-rules)
+
+---
+
+## 1. Product & architecture
+
+VIBES answers **"what is happening tonight?"** — venue and event discovery, a
+social layer (follows, posts, check-ins, reviews), a rewards/coins loop, and a
+business side (venue owners, promoters, service staff, subscriptions,
+promotions, bookings).
+
+Target architecture:
+
+```
+        VIBES UI  (React 18 + Vite 6 + Tailwind + shadcn/ui + React Router 6)
+           |
+        services/*          the provider seam — the ONLY backend entry point
+           |
+        Supabase
+           |-- Auth          (GoTrue)
+           |-- Postgres      (schema in supabase/migrations/)
+           |-- RLS           (the security boundary)
+           |-- Edge Functions (privileged writes; Deno)
+           +-- Storage       (media + private documents)
+
+        GitHub = source of truth        Base44 = removed
+```
+
+Base44 is **temporary compatibility only**. Do not add new Base44 entities,
+functions, SDK usage, or Base44 storage/media URLs. Every new backend capability
+is built on Supabase.
+
+Entry: `index.html` -> `src/main.jsx` -> `src/App.jsx` (`AuthProvider` ->
+`ProtectedRoute` -> `RoleRoute`). No React StrictMode.
+
+Non-negotiable product rules (unchanged by the migration):
+
+- **Server-side authorization only.** `RoleRoute` / `useActivatedRoles` are UX.
+- **Real data only.** No fabricated check-ins, views, trending, or availability.
+  Missing data renders an empty state.
+- **One ranking implementation:** `src/lib/tonight.js` `rankTonight`. Sponsored
+  placement is capped and always flagged.
+- **Event status has three independent axes** — publication status, derived
+  lifecycle (from timestamps), verification. Never conflate them. The legacy
+  `Event.status` field is not used for lifecycle.
+
+---
+
+## 2. The service seam
+
+`src/services/*` is the migration mechanism and must be preserved. UI components
+import from `@/services/<domain>` and **never** import a backend client, the
+Supabase SDK, the Base44 SDK, or `functions.invoke` directly.
+
+Each domain folder has four files:
+
+| File | Role |
+| --- | --- |
+| `types.ts` | App-facing contract. Field names are the historical Base44 names (`start_time`, `flyer_url`, `owner_id`, `created_date`). TypeScript enforces that the two providers expose the same shape. |
+| `base44.ts` | Live Base44 implementation, via `_base44.ts` (`table<Row>(name)`, `invokeFn(name, payload)`). **Never modified during a cutover.** |
+| `supabase.ts` | Supabase implementation — real Postgres/RLS queries + Edge Function calls, mapping rows back to `types.ts`. A `supabasePlaceholder` proxy throws `NotImplementedError` until the domain's step fills this in. |
+| `index.ts` | `resolve('<domain>', { base44, supabase })` — picks the module per the flag. |
+
+`_backend.ts`:
+
+- `DEFAULT_PROVIDER = 'base44'`.
+- `backendFor(domain)` reads `import.meta.env['VITE_BACKEND_<domain>']`; only the
+  literal value `"supabase"` switches a domain, everything else stays Base44.
+- `activeBackends()` reports the resolved provider per domain — use it to verify
+  a build.
+
+18 domains: `auth, profiles, venues, events, tonight, artists, posts, comments,
+follows, reviews, checkins, rewards, businesses, subscriptions, promotions,
+bookings, storage, verification`.
+
+`tonight` is a cross-domain aggregator: it currently reads Base44 entities
+directly rather than going through `services.venues` / `services.events`, so it
+gets its own cutover once its source domains are migrated (ideally as a single
+Supabase RPC returning ranked rails).
+
+**Rules:**
+
+- No component or hook may call Supabase or Base44 outside `services/*`.
+- `base44.ts` stays untouched while migrating a domain — it is the fallback.
+- All row-shape translation lives in `supabase.ts`, not in components.
+
+---
+
+## 3. Supabase structure
+
+`supabase/migrations/0001..NNNN` — deterministic order by numeric prefix. The
+**entire** target schema already exists (27 tables, 26 enums); only migrated
+domains have data loaded so far. `supabase db reset` re-applies the whole set
+plus `seed.sql` (catalog data only — no users). Staging and production get the
+identical files via `supabase db push`.
+
+| Range | Contents |
+| --- | --- |
+| 0001-0003 | extensions notes, 26 controlled-vocabulary enums, utility functions |
+| 0004 | `profiles`, `user_roles`, `profiles_public` view, new-user trigger |
+| 0005 | `businesses`, `business_members`, `business_applications` |
+| 0006 | `venues` |
+| 0007 | `events` (venue or community, `kind` enum) |
+| 0008 | `artists`, `promoter_profiles`, `staff_profiles`, `event_artists` |
+| 0009 | `posts`, `comments`, `likes`, `follows`, `reviews` |
+| 0010 | `check_ins`, `reward_ledger` |
+| 0011 | `subscription_plans`, `promotion_products`, `business_subscriptions`, `campaigns`, `bookings` |
+| 0012 | `verification_requests`, `verification_documents` |
+| 0013 | `moderation_actions`, `audit_logs` |
+| 0014 | helpers: `is_admin()`, `is_moderator()`, `business_member_of()`, `owns_venue()`, `is_privileged_writer()` |
+| 0015 | guard triggers: protected-column + append-only enforcement |
+| 0016 | grants for `anon` / `authenticated` / `service_role` |
+| 0017 | `enable row level security` + all policies |
+
+Edge Functions (`supabase/functions/`): `_shared/auth.ts` + `_shared/http.ts`,
+then one folder per function. Pattern:
+
+- `verify_jwt = false` in `config.toml` — the function does its own token
+  verification (`resolveCaller` -> GoTrue `auth.getUser(token)`) and owns the 401.
+- The service-role client (`serviceClient()`) is constructed **only inside the
+  function**. Caller identity is `caller.id` from the verified token, never a
+  client-supplied field.
+- Strict field whitelists; generic error bodies; top-level try/catch; CORS via
+  `_shared/http.ts`.
+
+Live functions: `updateMyProfile`, `deactivateMyAccount`, `createVenue`.
+
+---
+
+## 4. Migration strategy
+
+**One domain at a time**, dependency-ordered, each behind
+`VITE_BACKEND_<domain>=supabase` in a staging build only. Per domain:
+
+1. `supabase.ts` provider implementation + row-shape mapping.
+2. Edge Function(s) for any privileged write the schema does not allow directly.
+3. Migration tooling in `scripts/migration/`:
+   - `lib/<domain>.mjs` — pure row mapper; resolves foreign keys against
+     already-migrated identities (auth id index, migrated venue/event id sets).
+   - `lib/reconcile-<domain>.mjs` — read-only, field-level comparison of source
+     vs target (counts, ids/remaps, every field, relationships, timestamps by
+     instant). Reports mismatches; never writes.
+   - `migrate-<domain>.mjs` — `--file <export> [--apply]`. Dry run = pre-flight +
+     plan; `--apply` = write + reconcile.
+   - unit tests (pure mappers) + integration tests (against the local stack,
+     auto-skip without it).
+4. RLS tests, provider tests, browser/staging verification.
+5. One commit: `Phase 1 Step N: <domain> domain migration and staging read cutover`.
+6. Report (see below). Stop at the step boundary.
+
+**Migration invariants:**
+
+- Never invent a parent record to satisfy a foreign key. An unresolvable row is
+  **reported and skipped**, never silently corrupted or attached to a fake
+  parent.
+- Preserve real-world meaning: timestamps migrate as the same instant; original
+  `created_date` is preserved (ranking depends on it).
+- Idempotent: re-running `--apply` produces "unchanged", not duplicates or
+  churn.
+- `scripts/migration/lib/config.mjs` gates `MIGRATION_TARGET` to `local` or
+  `staging` — there is no production path in the tooling — and refuses any
+  `VITE_`-prefixed secret.
+
+**Status (keep current):**
+
+| Migrated to Supabase (staging) | Still on Base44 |
+| --- | --- |
+| `auth`, `profiles`, `venues`, `events` | everything else |
+
+Staging build sets `VITE_BACKEND_auth/profiles/venues/events=supabase`.
+Production sets no flags (all Base44).
+
+**Dependency-aware order** (derived from foreign keys + the Base44 functions, not
+a fixed list — re-check before each step):
+
+1. `artists` / `promoter_profiles` / `staff_profiles` + `event_artists` — unblocks the event lineup and staff associations.
+2. `follows`, `reviews` — dependencies satisfied, low risk.
+3. `posts`, `comments`.
+4. `storage` — buckets + RLS + object copy + URL rewrite. Must precede any
+   production cutover of a media-bearing domain.
+5. `checkins` + `rewards` — together; a coin-award Edge Function writes the
+   check-in and the append-only ledger row atomically.
+6. `businesses` (reconcile against the businesses already synthesised by
+   `createVenue`), then `subscriptions`, `promotions`, `bookings`.
+7. `verification` — needs its subject domains + storage.
+8. `tonight` — last; ideally becomes a server-side ranked-rails RPC.
+9. admin surfaces — re-verify each flow after its domain moves.
+
+Known schema gaps to resolve **before** the affected step (do not create a
+migration for these without sign-off):
+
+- **CommunityEvent** — Base44 carries `event_type`, `privacy`, `rules`, `lat`,
+  `lng`, and a moderation state with no `public.events` column. Decide: extend
+  `events` or add `community_events`.
+- **Promotion** (legacy per-venue offers) — no Supabase table; only `campaigns` +
+  `promotion_products` exist. Decide: fold into `campaigns`, add a table, or
+  retire the surface.
+
+---
+
+## 5. Security model
+
+**RLS is the real boundary.** Providers add defence-in-depth whitelists but never
+rely on them.
+
+- Every table has RLS enabled, default-deny (migration 0017). Public read only
+  where the product needs it (`venues`, published `events`, `artists`, active
+  `posts`, `follows`, `likes`, `check_ins`, active `reviews`, `profiles_public`).
+- No client INSERT on `businesses`, `reward_ledger`, `check_ins`, `user_roles`,
+  `audit_logs`, `moderation_actions` — these are written by Edge Functions /
+  migration tooling only.
+- **Guard triggers** (0015) block privileged column changes even on a row the
+  caller may otherwise update: `profiles` (status, `coin_balance`, `is_verified`),
+  `businesses` / `venues` (verification, featured, tier), `events` (featured),
+  `guard_pro_verification` (verification_status may self-transition only
+  `none|rejected -> pending`), plus hard append-only triggers on `reward_ledger`,
+  `audit_logs`, `moderation_actions`. Gate: `is_privileged_writer()` — service
+  role or admin. `is_privileged_writer()` keys on `current_user` and must stay
+  `SECURITY INVOKER`.
+- **Coins / rewards:** clients can never write `coin_balance` or ledger rows.
+  Balance is derived. Rewards are server-controlled; do not invent reward
+  mechanics.
+- **Verification documents** are never public — signed URL via an admin-only
+  function.
+- **Never trust client-supplied** `user_id`, `owner_id`, `business_id`,
+  `venue_id`, `role`, admin status, verification status, featured status,
+  `coin_balance`, or any protected field. Server identity comes from the verified
+  Supabase JWT.
+- **Never expose** `SUPABASE_SERVICE_ROLE_KEY`, database credentials, or JWT
+  secrets to the browser. Service-role access lives only in Edge Functions or
+  `scripts/migration/`. This is checked by grep + a bundle scan every step.
+- Preserve the existing role / ownership model. No privilege escalation paths.
+
+**Business vs venue:** a venue is not a business. Preserve the distinction
+between `businesses`, `venues`, `business_applications`, and `business_members`.
+
+---
+
+## 6. Base44 exit plan
+
+Staged. Base44 stays until every domain is proven on Supabase in production.
+
+| Stage | What |
+| --- | --- |
+| 0 | Foundation — schema, RLS, seam, tooling, **GitHub + CI**. |
+| 1-2 | Migrate + stage each domain (auth, profiles, venues, events done). Fallback preserved. |
+| 3 | Staging soak — all flags on Supabase in staging; exercise every flow. |
+| 4 | Full reconciliation against live Base44 data. |
+| 5 | Production cutover, **domain by domain, only with explicit approval** (see §8). |
+| 6 | Confirm every domain on Supabase in production; freeze. |
+| 7 | Remove Base44 code — `@base44/sdk`, `@base44/vite-plugin`, `src/api/base44Client.js`, `src/services/_base44.ts`, every `<domain>/base44.ts`, `functions/*.js`, `entities/*.json`, `base44/`. Collapse each `index.ts` onto the Supabase impl. |
+| 8 | Retire the seam scaffolding — `_backend.ts` flag machinery, `supabasePlaceholder`, `VITE_BACKEND_*`, migration-only compat code. Keep `services/*` as the clean data layer. |
+| 9 | Final production build + security audit — fresh `npm ci`, full gate, dependency + secret audit, deployment + rollback runbook. |
+
+The final application must run with **none** of: `@base44/sdk`,
+`@base44/vite-plugin`, `src/api/base44Client.js`, `src/services/_base44.ts`,
+`services/*/base44.ts`, `functions/*.js`, `entities/*.json`, Base44 backend APIs,
+Base44 storage/media URLs.
+
+Do not perform Stage 7+ yet.
+
+---
+
+## 7. Testing requirements
+
+Every migrated domain must have, and keep passing: **provider tests, migration
+unit tests, migration integration tests, reconciliation tests, RLS/security
+tests, and browser/staging verification.**
+
+Existing tests must continue to pass. Do not delete a test because an
+implementation changed; do not weaken a test to get green.
+
+| Suite | Command | Backend |
+| --- | --- | --- |
+| Unit / business logic | `npm test` | none |
+| RLS / policy probe | `npm run test:rls` | in-process Postgres (pglite) |
+| Service type-check | `npm run typecheck:services` | none |
+| Lint | `npm run lint` | none |
+| Build | `npm run build` | none |
+| Auth provider | `npm run test:auth` | local Supabase stack |
+| Profiles | `npm run test:profiles` | local Supabase stack |
+| Venues | `npm run test:venues` | local Supabase stack |
+| Events | `npm run test:events` | local Supabase stack |
+| Edge Functions | `npm run test:functions` | local stack + Edge Runtime |
+| Migration tooling | `npm run test:migration` | local Supabase stack |
+| DB lint | `npx supabase db lint` | local Supabase stack |
+
+Stack-backed suites auto-skip their integration blocks when the stack is down, so
+they are safe to run without Docker — but **CI runs the whole gate on Linux with
+the real stack** (`.github/workflows/ci.yml`), so nothing is actually skipped
+there. CI needs no repository secrets: the local stack's keys are the public
+Supabase demo keys, read from `supabase status`.
+
+Local notes:
+
+- `npx supabase db reset` before a browser-verification migration run — the
+  integration suites create rows and do not clean up.
+- Never leave a `.env.local` in place for `npm test` / `npm run build` — it leaks
+  `VITE_BACKEND_*` into those runs.
+- On Windows with Smart App Control enforcing, Rollup's native binary is blocked
+  and `vitest` / `vite` fail; swap `node_modules/rollup` for `@rollup/wasm-node`.
+  Linux (and CI) are unaffected.
+
+---
+
+## 8. Production cutover rules
+
+**No production cutover without explicit, per-domain approval.**
+
+A domain may be switched to Supabase in production only when **all** hold:
+
+- Its provider, Edge Functions, migration, and reconciliation are complete and
+  committed.
+- Its full test set passes, plus the whole regression gate.
+- It has been verified in staging with `VITE_BACKEND_<domain>=supabase`.
+- A reconciliation against **live** Base44 data shows no unexplained mismatch.
+- Every domain it depends on is already on Supabase in production.
+- Storage has moved first if the domain carries media.
+- The user has explicitly approved that specific domain.
+
+Cutover procedure:
+
+1. Delta-sync the domain's data from live Base44, then reconcile.
+2. Flip `VITE_BACKEND_<domain>=supabase` in the production build.
+3. Monitor. Keep Base44 readable as the rollback target until the domain is
+   confirmed healthy.
+4. Rollback = flip the flag back and re-sync any deltas written to Supabase in
+   the meantime.
+
+Report after every phase: commit hash · files created · files changed · files
+intentionally untouched · DB changes · provider changes · Edge Functions ·
+migration results · reconciliation results · RLS/security results · browser
+verification · complete test results · remaining issues · current backend flags ·
+whether Base44 is still production · exact next recommended step. Do not silently
+continue into the next phase.

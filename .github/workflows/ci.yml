@@ -1,0 +1,124 @@
+name: CI
+
+# Full quality gate for the VIBES Base44 -> Supabase migration.
+#
+# Two jobs run in parallel on Linux:
+#
+#   checks   - no Docker. Lint, service type-check, unit tests, the RLS/policy
+#              suite (in-process Postgres via pglite), and the production build.
+#   supabase - boots the real local Supabase stack (Postgres + Auth + REST +
+#              Edge Runtime) and runs every suite that needs a live backend, plus
+#              `supabase db lint`. Nothing here is weakened or skipped: the
+#              integration blocks that auto-skip on a developer laptop without
+#              the stack all execute for real in CI.
+#
+# No repository secrets are required. The local stack's anon / service-role keys
+# are the well-known public Supabase demo keys (RLS is the security boundary),
+# read at runtime from `supabase status` and masked in the logs.
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint · types · unit · RLS · build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type-check services layer
+        run: npm run typecheck:services
+
+      - name: Unit tests
+        run: npm test
+
+      - name: RLS / policy suite (pglite)
+        run: npm run test:rls
+
+      - name: Production build
+        run: npm run build
+
+  supabase:
+    name: Supabase integration · Edge Functions · db lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Start Supabase stack
+        # Skip services no suite uses (UI, image proxy, mail, realtime, pooler).
+        # Postgres, Kong, GoTrue, PostgREST, postgres-meta, storage-api and the
+        # Edge Runtime all start. `supabase start` applies migrations + seed.
+        run: supabase start -x studio,imgproxy,mailpit,realtime,supavisor
+
+      - name: Export stack connection env
+        run: |
+          eval "$(supabase status -o env)"
+          for v in "$API_URL" "$ANON_KEY" "$SERVICE_ROLE_KEY"; do
+            echo "::add-mask::$v"
+          done
+          {
+            echo "SUPABASE_URL=$API_URL"
+            echo "SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "VITE_SUPABASE_URL=$API_URL"
+            echo "VITE_SUPABASE_ANON_KEY=$ANON_KEY"
+          } >> "$GITHUB_ENV"
+
+      - name: Database lint
+        run: supabase db lint --local --fail-on error
+
+      - name: Auth provider suite
+        run: npm run test:auth
+
+      - name: Profiles domain suite
+        run: npm run test:profiles
+
+      - name: Venues domain suite
+        run: npm run test:venues
+
+      - name: Events domain suite
+        run: npm run test:events
+
+      - name: Edge Function suite
+        run: npm run test:functions
+
+      - name: Migration tooling suite
+        run: npm run test:migration
+
+      - name: Stop Supabase stack
+        if: always()
+        run: supabase stop

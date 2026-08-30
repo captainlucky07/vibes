@@ -13,7 +13,9 @@
  * Protected columns — never client-writable, enforced by RLS (0017: profiles
  * UPDATE is `is_admin()` only) + the `guard_profiles` trigger (0015: status /
  * coin_balance / is_verified). The Supabase provider relies on those; it never
- * weakens them.
+ * weakens them. A normal user's self-edit / self-deactivation runs server-side
+ * in the `updateMyProfile` / `deactivateMyAccount` Edge Functions (Phase 1
+ * Step 6b), which whitelist fields and write via the service role.
  */
 
 /** Fields the application actually reads off the user/profile object. */

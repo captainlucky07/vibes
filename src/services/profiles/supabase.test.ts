@@ -92,23 +92,53 @@ describe.skipIf(!stackUp)('profiles provider against local Supabase', () => {
     expect(rows[0]).toHaveProperty('display_name');
   });
 
-  it('updateMyProfile — self-edit is blocked (admin-only RLS; needs the Edge Function)', async () => {
-    await newUser();
-    await expect(profiles.updateMyProfile({ display_name: 'New Name', city: 'Durban' }))
-      .rejects.toThrow(/Edge Function|admin-only/i);
+  it.skipIf(!SVC)('updateMyProfile — self-edit succeeds via the Edge Function', async () => {
+    const a = await newUser();
+    const updated = await profiles.updateMyProfile({ display_name: 'New Name', city: 'Durban', avatar_url: 'https://cdn/a.png' });
+    expect(updated.display_name).toBe('New Name');
+    expect(updated.city).toBe('Durban');
+    expect(updated.avatar_url).toBe('https://cdn/a.png'); // avatar_path mapped back
+
+    const { createClient } = await import('@supabase/supabase-js');
+    const svc = createClient(URL, SVC as string, { auth: { persistSession: false } });
+    const { data } = await svc.from('profiles').select('display_name, city, avatar_path').eq('id', a.id).single();
+    expect(data).toMatchObject({ display_name: 'New Name', city: 'Durban', avatar_path: 'https://cdn/a.png' });
   });
 
-  it('updateMyProfile — protected / unknown fields are stripped before any write', async () => {
-    await newUser();
-    await expect(profiles.updateMyProfile({ coin_balance: 999999, is_verified: true, role: 'admin' }))
+  it.skipIf(!SVC)('updateMyProfile — protected fields never reach the write path', async () => {
+    const a = await newUser();
+    const { createClient } = await import('@supabase/supabase-js');
+    const svc = createClient(URL, SVC as string, { auth: { persistSession: false } });
+    await svc.from('profiles').update({ coin_balance: 25, is_verified: true, status: 'active' }).eq('id', a.id);
+
+    // a patch of only protected/unknown fields is rejected before any network write
+    await expect(profiles.updateMyProfile({ coin_balance: 999999, is_verified: false, role: 'admin', status: 'banned' }))
       .rejects.toThrow(/no permitted fields/i);
-    await expect(profiles.updateMyProfile({ primary_role: 'wizard' }))
-      .rejects.toThrow(/no permitted fields/i);
+    await expect(profiles.updateMyProfile({ primary_role: 'wizard' })).rejects.toThrow(/no permitted fields/i);
+
+    // a mixed patch applies only the allowed field
+    await profiles.updateMyProfile({ bio: 'ok', coin_balance: 1, status: 'banned' });
+    const { data } = await svc.from('profiles').select('bio, coin_balance, is_verified, status').eq('id', a.id).single();
+    expect(data).toMatchObject({ bio: 'ok', coin_balance: 25, is_verified: true, status: 'active' });
   });
 
-  it('deactivateMyAccount — blocked from the client (needs the Edge Function)', async () => {
-    await newUser();
-    await expect(profiles.deactivateMyAccount('leaving')).rejects.toThrow(/Edge Function|not permitted/i);
+  it.skipIf(!SVC)('deactivateMyAccount — succeeds via the Edge Function, only the caller', async () => {
+    const a = await newUser();
+    const updated = await profiles.deactivateMyAccount('leaving');
+    expect(updated.status).toBe('deactivated');
+    expect(updated.deactivation_reason).toBe('leaving');
+
+    const { createClient } = await import('@supabase/supabase-js');
+    const svc = createClient(URL, SVC as string, { auth: { persistSession: false } });
+    const { data } = await svc.from('profiles').select('status').eq('id', a.id).single();
+    expect(data?.status).toBe('deactivated');
+  });
+
+  it('updateMyProfile / deactivateMyAccount — reject when there is no session', async () => {
+    await supaAuth.signOut();
+    __resetSupabaseClient();
+    await expect(profiles.updateMyProfile({ display_name: 'x' })).rejects.toThrow(/unauthorized/i);
+    await expect(profiles.deactivateMyAccount('x')).rejects.toThrow(/unauthorized/i);
   });
 
   it('adminSetUserStatus — a normal user cannot suspend anyone', async () => {

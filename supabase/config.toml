@@ -405,6 +405,17 @@ deno_version = 2
 # [edge_runtime.secrets]
 # secret_key = "env(SECRET_VALUE)"
 
+# Phase 1 Step 6b — profile mutation functions. `verify_jwt = false` because each
+# function performs its own cryptographic token verification via GoTrue
+# (`_shared/auth.ts::resolveCaller`) and owns the 401 response. It still rejects
+# every unauthenticated / anon-only / forged request. SUPABASE_SERVICE_ROLE_KEY
+# is injected by the platform and used only inside the function.
+[functions.updateMyProfile]
+verify_jwt = false
+
+[functions.deactivateMyAccount]
+verify_jwt = false
+
 [analytics]
 enabled = true
 port = 54327

@@ -180,15 +180,19 @@ MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
   node scripts/migration/migrate-profiles.mjs --file staging-users.json --apply [--confirm-admins]
 ```
 
-### Self-service profile edits need an Edge Function
+### Self-service profile edits — Edge Functions (Step 6b)
 
 `profiles` UPDATE is `is_admin()`-only by design (RLS 0017 + the `guard_profiles`
 trigger), exactly like the Base44 `updateMyProfile` / `deactivateMyAccount`
-functions. Under Supabase the `services/profiles` provider therefore does the
-admin reads/writes directly but **cannot** perform a normal user's self-edit —
-that path needs `supabase/functions/updateMyProfile` +
-`supabase/functions/deactivateMyAccount` (blueprint §9), which are **not yet
-deployed**. Reads, `listUsers`, and `adminSetUserStatus` work today.
+functions. A normal user's self-edit / self-deactivation therefore runs
+server-side in **`supabase/functions/updateMyProfile`** and
+**`supabase/functions/deactivateMyAccount`** (Phase 1 Step 6b): they verify the
+caller from the bearer token, re-apply the exact Base44 field whitelist, and
+write via the service role to the caller's own row only. The
+`services/profiles` Supabase provider invokes these; it never UPDATEs
+`public.profiles` directly for a self-edit. Deploy with `supabase functions
+deploy updateMyProfile deactivateMyAccount` against the linked project.
+`listUsers` and `adminSetUserStatus` remain direct admin-session reads/writes.
 
 ---
 

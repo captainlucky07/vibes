@@ -1,22 +1,28 @@
 /**
- * Supabase provider for the Profiles domain (Phase 1 Step 6). Selected only when
- * `VITE_BACKEND_profiles=supabase` (staging). Production keeps the flag unset and
- * stays on Base44.
+ * Supabase provider for the Profiles domain (Phase 1 Step 6 / 6b). Selected only
+ * when `VITE_BACKEND_profiles=supabase` (staging). Production keeps the flag
+ * unset and stays on Base44.
  *
  * Reads and admin writes run as the authenticated user under RLS (0017) and the
  * `guard_profiles` trigger (0015) — this provider relies on those and never
  * weakens them:
  *   - `profiles` SELECT      : `id = auth.uid() or is_admin()`
- *   - `profiles` UPDATE      : `is_admin()` only (self-edit goes through a
- *                              server function — see the note on updateMyProfile)
+ *   - `profiles` UPDATE      : `is_admin()` only — a normal user's self-edit and
+ *                              self-deactivation go through the Edge Functions
+ *                              `updateMyProfile` / `deactivateMyAccount`
+ *                              (Phase 1 Step 6b), which whitelist fields and
+ *                              write via the service role server-side
  *   - status/coin_balance/is_verified : blocked unless privileged writer
  *   - `user_roles`           : no client write policy at all
+ *
+ * The browser only ever holds the anon key + the user's session. The
+ * service-role key lives only in the Edge Function environment.
  */
 import { getSupabase } from '../_supabase';
 import type { ListParams } from '../_shared';
 import {
   type Profile, type UserStatus,
-  SELF_EDITABLE_FIELDS, ALLOWED_PRIMARY_ROLE, PROTECTED_FIELDS,
+  SELF_EDITABLE_FIELDS, ALLOWED_PRIMARY_ROLE,
 } from './types';
 
 const ALLOWED_STATUS = new Set(['active', 'suspended', 'banned', 'deactivated']);
@@ -53,43 +59,60 @@ async function currentUserId(): Promise<string> {
 }
 
 /**
- * Self-edit your own profile.
+ * Call one of the profile-mutation Edge Functions and unwrap it. On an HTTP
+ * error, surface the function's own JSON `error` message (e.g. "Unauthorized",
+ * "No permitted fields to update") rather than a generic transport error.
+ */
+async function invokeProfileFn(
+  name: 'updateMyProfile' | 'deactivateMyAccount',
+  body: Record<string, unknown>,
+): Promise<Profile> {
+  const { data, error } = await getSupabase().functions.invoke<{ user?: unknown; error?: string }>(
+    name,
+    { body },
+  );
+
+  if (error) {
+    let message = error.message;
+    const ctx = (error as { context?: Response }).context;
+    if (ctx && typeof ctx.json === 'function') {
+      try {
+        const parsed = await ctx.json();
+        if (parsed && typeof parsed.error === 'string') message = parsed.error;
+      } catch {
+        /* keep the transport message */
+      }
+    }
+    throw new Error(message);
+  }
+  if (data && typeof data.error === 'string') throw new Error(data.error);
+  if (!data || !data.user) throw new Error(`${name}: unexpected response`);
+  return toAppShape(data.user as Record<string, unknown>);
+}
+
+/**
+ * Self-edit your own profile — via the `updateMyProfile` Edge Function
+ * (Phase 1 Step 6b). `profiles` UPDATE is admin-only at the RLS layer, so a
+ * normal user's self-edit is done server-side by the function (service role,
+ * whitelisted fields, caller resolved from the verified token). Mirrors
+ * `functions/updateMyProfile.js`.
  *
- * The `profiles` UPDATE policy is `is_admin()` only — by design (blueprint §5;
- * the Base44 `updateMyProfile` function exists for exactly this reason). So this
- * direct-RLS path succeeds only for an admin editing their own row. The ordinary
- * self-service edit needs the `updateMyProfile` **Edge Function** (blueprint §9),
- * which is not deployed yet — until then this throws a precise error rather than
- * silently no-op. The field whitelist below is still applied first, so a
- * protected column can never even be attempted.
+ * The allow-list below is applied client-side too — defence in depth; the Edge
+ * Function re-applies it authoritatively and is the security boundary.
  */
 export async function updateMyProfile(patch: Record<string, unknown>): Promise<Profile> {
-  const uid = await currentUserId();
-
   const safe: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(patch)) {
     if (!SELF_EDITABLE_FIELDS.includes(k as (typeof SELF_EDITABLE_FIELDS)[number])) continue;
-    if (PROTECTED_FIELDS.includes(k as (typeof PROTECTED_FIELDS)[number])) continue;
-    if (k === 'primary_role' && !ALLOWED_PRIMARY_ROLE.includes(v as (typeof ALLOWED_PRIMARY_ROLE)[number])) continue;
-    // app sends avatar_url; the column is avatar_path
-    if (k === 'avatar_url') { safe.avatar_path = v; continue; }
+    if (k === 'primary_role' && !ALLOWED_PRIMARY_ROLE.includes(v as (typeof ALLOWED_PRIMARY_ROLE)[number])) {
+      continue;
+    }
     safe[k] = v;
   }
   if (Object.keys(safe).length === 0) {
-    throw new Error('updateMyProfile: no permitted fields in the patch');
+    throw new Error('No permitted fields to update');
   }
-
-  const { data, error } = await getSupabase()
-    .from('profiles').update(safe).eq('id', uid).select('*').maybeSingle();
-  if (error) throw error;
-  if (!data) {
-    throw new Error(
-      'updateMyProfile: the profiles UPDATE policy is admin-only (RLS 0017). ' +
-        'Self-service profile edits need the updateMyProfile Edge Function ' +
-        '(blueprint §9), which is not deployed. Reads are unaffected.',
-    );
-  }
-  return toAppShape(data);
+  return invokeProfileFn('updateMyProfile', safe);
 }
 
 /**
@@ -112,30 +135,13 @@ export async function adminSetUserStatus(userId: string, status: UserStatus): Pr
 }
 
 /**
- * Self soft-deactivation (status → 'deactivated'). Like updateMyProfile this
- * mutates a server-controlled column (`guard_profiles` blocks `status`), so it
- * needs the `deactivateMyAccount` Edge Function (blueprint §9). Throws clearly
- * until that exists.
+ * Self soft-deactivation (status → 'deactivated') — via the `deactivateMyAccount`
+ * Edge Function (Phase 1 Step 6b). `status` is server-controlled
+ * (`guard_profiles`), so the write happens server-side against the caller's own
+ * row only. Mirrors `functions/deactivateMyAccount.js`.
  */
 export async function deactivateMyAccount(reason?: string): Promise<Profile> {
-  const uid = await currentUserId();
-  const { data, error } = await getSupabase()
-    .from('profiles')
-    .update({ status: 'deactivated', deactivation_reason: (reason ?? '').slice(0, 500) })
-    .eq('id', uid).select('*').maybeSingle();
-  if (error) {
-    throw new Error(
-      'deactivateMyAccount: status is server-controlled (guard_profiles / RLS). ' +
-        'This needs the deactivateMyAccount Edge Function (blueprint §9), not deployed.',
-    );
-  }
-  if (!data) {
-    throw new Error(
-      'deactivateMyAccount: not permitted from the client — needs the ' +
-        'deactivateMyAccount Edge Function (blueprint §9).',
-    );
-  }
-  return toAppShape(data);
+  return invokeProfileFn('deactivateMyAccount', { reason: reason ?? '' });
 }
 
 /**

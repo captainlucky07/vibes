@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { resetPassword } from "@/services/auth";
+import { activeBackends } from "@/services";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,7 +10,11 @@ import AuthLayout from "@/components/AuthLayout";
 
 export default function ResetPassword() {
   const [searchParams] = useSearchParams();
-  const resetToken = searchParams.get("token");
+  // Base44 puts a reset token in ?token=. Supabase (staging) establishes a
+  // recovery session from the email link instead, so accept the flow without
+  // a query token when the auth backend is Supabase.
+  const resetToken = searchParams.get("token")
+    || (activeBackends().auth === 'supabase' ? 'recovery' : null);
 
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");

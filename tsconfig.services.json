@@ -18,5 +18,6 @@
     "resolveJsonModule": true,
     "verbatimModuleSyntax": false
   },
-  "include": ["src/services/**/*.ts"]
+  "include": ["src/services/**/*.ts"],
+  "exclude": ["src/services/**/*.test.ts"]
 }

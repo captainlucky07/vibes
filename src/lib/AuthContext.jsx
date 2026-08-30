@@ -1,8 +1,13 @@
 import React, { createContext, useState, useContext, useEffect } from 'react';
-import { auth } from '@/services';
+import { auth, activeBackends } from '@/services';
 import { appParams } from '@/lib/app-params';
 
 const AuthContext = createContext();
+
+// Base44 (production) authenticates via a URL/localStorage token; Supabase
+// (staging, VITE_BACKEND_auth=supabase) manages its own session. This only
+// affects whether the initial auth check runs when there is no Base44 token.
+const AUTH_BACKEND = activeBackends().auth;
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
@@ -17,6 +22,22 @@ export const AuthProvider = ({ children }) => {
     checkAppState();
   }, []);
 
+  // Provider-driven session events (Supabase: real; Base44: no-op). Keeps
+  // `user` in sync after OAuth return, token refresh or sign-out without a
+  // full reload. Under Base44 the subscription does nothing.
+  useEffect(() => {
+    const unsub = auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        checkUserAuth();
+      } else if (event === 'SIGNED_OUT') {
+        setUser(null);
+        setIsAuthenticated(false);
+        setAuthChecked(true);
+      }
+    });
+    return unsub;
+  }, []);
+
   const checkAppState = async () => {
     try {
       setIsLoadingPublicSettings(true);
@@ -28,8 +49,9 @@ export const AuthProvider = ({ children }) => {
         const publicSettings = await auth.fetchAppPublicSettings();
         setAppPublicSettings(publicSettings);
 
-        // If we got the app public settings successfully, check if user is authenticated
-        if (appParams.token) {
+        // If we got the app public settings successfully, check if user is authenticated.
+        // Base44 needs a token to bother asking; Supabase manages its own session.
+        if (appParams.token || AUTH_BACKEND === 'supabase') {
           await checkUserAuth();
         } else {
           setIsLoadingAuth(false);

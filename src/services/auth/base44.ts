@@ -3,6 +3,7 @@ import { base44 } from '../_base44';
 import { appParams } from '@/lib/app-params';
 import type {
   CurrentUser, RegisterInput, VerifyOtpInput, ResetPasswordInput,
+  AuthChangeHandler, Unsubscribe,
 } from './types';
 
 /** Current authenticated user, or throws if unauthenticated (Base44 semantics). */
@@ -11,7 +12,7 @@ export async function getCurrentUser(): Promise<CurrentUser> {
 }
 
 /** Clear the session. With `redirectUrl`, the SDK also redirects there. */
-export function signOut(redirectUrl?: string): unknown {
+export async function signOut(redirectUrl?: string): Promise<unknown> {
   return redirectUrl ? base44.auth.logout(redirectUrl) : base44.auth.logout();
 }
 
@@ -49,6 +50,15 @@ export async function resetPassword(input: ResetPasswordInput): Promise<unknown>
 
 export async function requestPasswordReset(email: string): Promise<unknown> {
   return base44.auth.resetPasswordRequest(email);
+}
+
+/**
+ * Base44 has no auth-state-change stream — the SDK exposes only an imperative
+ * `auth.me()`. AuthContext drives its own explicit checks, so this is a no-op
+ * that returns a real unsubscribe. (Behaviour under Base44 is unchanged.)
+ */
+export function onAuthStateChange(_handler: AuthChangeHandler): Unsubscribe {
+  return () => {};
 }
 
 /**

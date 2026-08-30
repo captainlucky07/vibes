@@ -10,6 +10,7 @@ scripts/migration/
   migrate-users.mjs       dry-run / apply / reconcile  → Supabase (staging)  [Step 5: auth.users]
   migrate-profiles.mjs    dry-run / apply / reconcile  → Supabase (staging)  [Step 6: profiles]
   migrate-venues.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 7: venues]
+  migrate-events.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 8: events]
   lib/
     mapping.mjs            PURE Base44→Supabase field mapping (fully unit-tested)
     config.mjs             env + the staging safety gate
@@ -20,6 +21,8 @@ scripts/migration/
     reconcile-profiles.mjs   profiles field-level reconciliation (Step 6, read-only)
     venues.mjs              venues plan + engine (Step 7; synthesizes businesses + membership)
     reconcile-venues.mjs     venues field-level reconciliation (Step 7, read-only)
+    events.mjs              events plan + engine (Step 8; resolves migrated venue ids)
+    reconcile-events.mjs     events reconciliation (Step 8; compares instants, not strings)
   __tests__/                npm run test:migration
 ```
 
@@ -244,7 +247,69 @@ MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
 
 ---
 
-## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7)
+## Step 8 — Events domain (staging read cutover)
+
+Migrates the Base44 venue `Event` into `public.events`. `migrate-events.mjs`
+resolves each event's Base44 `venue_id` to the already-migrated Supabase venue
+(Step 7 preserved venue UUIDs) and `promoter_id` to the Step-5 auth id.
+
+```bash
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-events.mjs --file staging-events.json [--apply]
+```
+
+- **Never creates a venue.** An event whose venue did not migrate is
+  `skipped(venue-unresolved)`, reported, and NOT created — migrate the venue
+  (Step 7) and re-run. A skipped event is a warning, not a reconcile failure;
+  a *created* event must match exactly.
+- Base44 event ids are v4 UUIDs → preserved as `events.id`.
+- **Date/time**: `start_time`/`end_time` are ISO instants with offset → written
+  straight into `timestamptz` (absolute instant, no conversion). Reconciliation
+  compares `Date.parse()` ms, so an equivalent ISO representation is not a false
+  positive but a real time shift is caught. `kind = 'venue'` for all migrated
+  events.
+- **`created_at`**: the original Base44 `created_date` is preserved on INSERT
+  (`tonight.js` `freshnessBoost` boosts events created in the last 24 h — migrated
+  events must not all look "new"). Only set on INSERT; a drift on an existing row
+  is reported, never overwritten. `updated_at` is trigger-managed (left to
+  default).
+- **`publication_status`**: normalised; a legacy `status:'cancelled'` (Base44
+  `Event.status`, which has no Supabase column) is preserved by forcing
+  `publication_status = 'cancelled'`. Missing / unknown → `'published'` (Base44's
+  default).
+- **`featured`** is carried faithfully (service role bypasses `guard_events`).
+- Value-idempotent. Reconciles: title, time (by instant), `created_at` (by
+  instant), publication status, featured, media, ticketing, counters, other
+  fields, the venue relationship and the promoter link.
+
+### NOT migrated by Step 8
+
+- **`event_artists`** (`listEventArtists` / `createEventArtist` /
+  `respondEventArtist`) — `public.event_artists.artist_id` REFERENCES
+  `public.artists`, and the artists domain is still Base44. `events/supabase.ts`
+  delegates these to `./base44` (lazy import) so the seam stays intact.
+- **`CommunityEvent`** — Base44 `CommunityEvent` carries `event_type`,
+  `privacy`, `rules`, `lat`, `lng` and a moderation `status`
+  (active|flagged|removed) with **no `public.events` column**. Merging it into
+  `events(kind='community')` would silently drop those and break
+  `CommunityEvents.jsx`. Delegated to `./base44`; a follow-up step must decide
+  the schema (extend `events`, or a `community_events` table).
+
+### Event writes
+
+- `listEvents` / `getEvent` → direct Supabase reads. `events_select` (0017)
+  hides non-published events from everyone except the venue owner / promoter /
+  host / moderator — the client never filters drafts. `listEvents` embeds
+  `venues(name)` for the denormalised `venue_name`.
+- `createEvent` / `updateEvent` → direct RLS'd write. `events_insert` /
+  `events_update` (venue owner / self-as-promoter / self-as-host / moderator);
+  `guard_events` (0015) blocks `featured` for a non-privileged writer (admin
+  tooling passes). `venue_id` reassignment is rejected by the `with check`
+  clause. No Edge Function is needed.
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8)
 
 - [ ] Staging migration reconciled clean and a sample of users completed the
       "set your new password" flow and logged in.

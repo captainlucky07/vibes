@@ -6,15 +6,18 @@ browser; it is a Node CLI that uses the **service role** key (server-only).
 
 ```
 scripts/migration/
-  export-users.mjs     one-time export from Base44  → JSON
-  migrate-users.mjs     dry-run / apply / reconcile  → Supabase (staging)
+  export-users.mjs        one-time export from Base44  → JSON
+  migrate-users.mjs       dry-run / apply / reconcile  → Supabase (staging)  [Step 5: auth.users]
+  migrate-profiles.mjs    dry-run / apply / reconcile  → Supabase (staging)  [Step 6: profiles]
   lib/
-    mapping.mjs          PURE Base44→Supabase field mapping (fully unit-tested)
-    config.mjs           env + the staging safety gate
-    supabase-admin.mjs    service-role client, paginated listUsers
-    migrate.mjs           idempotent per-user engine
-    reconcile.mjs         post-migration checks
-  __tests__/              npm run test:migration
+    mapping.mjs            PURE Base44→Supabase field mapping (fully unit-tested)
+    config.mjs             env + the staging safety gate
+    supabase-admin.mjs      service-role client, paginated listUsers
+    migrate.mjs             idempotent per-user engine (Step 5)
+    reconcile.mjs           post-migration checks (Step 5)
+    profiles.mjs            profiles-only plan + engine (Step 6, reuses mapping.mjs)
+    reconcile-profiles.mjs   profiles field-level reconciliation (Step 6, read-only)
+  __tests__/                npm run test:migration
 ```
 
 ---
@@ -148,7 +151,48 @@ Safe. Already-migrated users are skipped.
 
 ---
 
-## Production checklist (DO NOT EXECUTE in Step 5)
+## Step 6 — Profiles domain (staging read cutover)
+
+Step 5's engine already writes the full `profiles` row as part of user
+migration. `migrate-profiles.mjs` is the **profiles-only, re-runnable** path on
+top of that — it is what you run when the Profiles domain moves to Supabase
+staging (`VITE_BACKEND_profiles=supabase`), and after any later re-export.
+
+It **requires Step 5 to have run first** (the `auth.users` rows must exist). It:
+
+- resolves each user to the **existing** migrated `auth.users` id (by email) —
+  never creates an auth user, never creates a `profiles` row
+- transforms **only** the Profiles-domain columns (the descriptive fields —
+  `coin_balance` is left to Step 5 / the rewards domain)
+- writes only the columns that actually drifted; a clean re-run writes nothing
+- grants `user_roles.admin` only with `--confirm-admins` (same gate as Step 5)
+- ends with a **read-only field-level reconciliation** (display name, status,
+  city, avatar, verification, deactivation, every other profile field, role) —
+  every unexplained mismatch is printed; nothing is silently corrected
+
+```bash
+# dry run
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-profiles.mjs --file staging-users.json
+
+# apply
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-profiles.mjs --file staging-users.json --apply [--confirm-admins]
+```
+
+### Self-service profile edits need an Edge Function
+
+`profiles` UPDATE is `is_admin()`-only by design (RLS 0017 + the `guard_profiles`
+trigger), exactly like the Base44 `updateMyProfile` / `deactivateMyAccount`
+functions. Under Supabase the `services/profiles` provider therefore does the
+admin reads/writes directly but **cannot** perform a normal user's self-edit —
+that path needs `supabase/functions/updateMyProfile` +
+`supabase/functions/deactivateMyAccount` (blueprint §9), which are **not yet
+deployed**. Reads, `listUsers`, and `adminSetUserStatus` work today.
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5 / Step 6)
 
 - [ ] Staging migration reconciled clean and a sample of users completed the
       "set your new password" flow and logged in.

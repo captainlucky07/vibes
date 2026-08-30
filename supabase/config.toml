@@ -416,6 +416,12 @@ verify_jwt = false
 [functions.deactivateMyAccount]
 verify_jwt = false
 
+# Phase 1 Step 7 — venue creation. `businesses` has no client INSERT policy, so
+# this function (verified caller, service role) bootstraps the business +
+# owner membership, then inserts the venue. Same self-verification pattern.
+[functions.createVenue]
+verify_jwt = false
+
 [analytics]
 enabled = true
 port = 54327

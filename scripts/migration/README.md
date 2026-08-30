@@ -9,14 +9,17 @@ scripts/migration/
   export-users.mjs        one-time export from Base44  → JSON
   migrate-users.mjs       dry-run / apply / reconcile  → Supabase (staging)  [Step 5: auth.users]
   migrate-profiles.mjs    dry-run / apply / reconcile  → Supabase (staging)  [Step 6: profiles]
+  migrate-venues.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 7: venues]
   lib/
     mapping.mjs            PURE Base44→Supabase field mapping (fully unit-tested)
     config.mjs             env + the staging safety gate
-    supabase-admin.mjs      service-role client, paginated listUsers
+    supabase-admin.mjs      service-role client; listAllAuthUsers / listAuthIdIndex
     migrate.mjs             idempotent per-user engine (Step 5)
     reconcile.mjs           post-migration checks (Step 5)
     profiles.mjs            profiles-only plan + engine (Step 6, reuses mapping.mjs)
     reconcile-profiles.mjs   profiles field-level reconciliation (Step 6, read-only)
+    venues.mjs              venues plan + engine (Step 7; synthesizes businesses + membership)
+    reconcile-venues.mjs     venues field-level reconciliation (Step 7, read-only)
   __tests__/                npm run test:migration
 ```
 
@@ -196,7 +199,52 @@ deploy updateMyProfile deactivateMyAccount` against the linked project.
 
 ---
 
-## Production checklist (DO NOT EXECUTE in Step 5 / Step 6)
+## Step 7 — Venues domain (staging read cutover)
+
+Base44 model: a `Venue` has an `owner_id` (a user). Supabase model:
+`venues.business_id` → `business_members` → user. `migrate-venues.mjs`, running
+as the service role, lands `public.venues` **and** the minimal synthesized
+`businesses` + `business_members` a venue needs (`public.businesses` has no
+client INSERT; `venues.business_id` is NOT NULL). Nothing else about the
+businesses domain is migrated.
+
+```bash
+# dry run (pre-flight only — reconcile always shows FAIL until --apply)
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-venues.mjs --file staging-venues.json
+
+# apply
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-venues.mjs --file staging-venues.json --apply
+```
+
+- Prereq: Step 5 has migrated the venue **owners** into `auth.users`. An
+  unresolved owner → the venue is `skipped(owner-unresolved)` and reported.
+- Owner → business: ONE synthesized `businesses` row per owner ("one business →
+  many venues"); the owner is a `business_owner` member. An existing owner
+  business is reused.
+- Base44 venue ids are v4 UUIDs → preserved as `venues.id`. A non-UUID id is
+  generated and the remap reported (keyed on `(business, name)` for idempotency).
+- Value-idempotent. Reconciles: counts, ids, names, type, location, media,
+  server-controlled status (`verified`/`featured`/`tier`), counters, jsonb
+  fields, and the business-owner relationship.
+
+### Venue writes
+
+- `listVenues` / `getVenue` → direct Supabase reads (`venues_select using
+  (true)` — public). `listVenues({ where: { owner_id } })` is translated to
+  "venues of businesses this user is a member of".
+- `updateVenue` → direct RLS'd UPDATE. `venues_update` = `owns_venue(id) or
+  is_admin()` (0017); `guard_venues` (0015) blocks `verified` /
+  `verification_type` / `featured` / `subscription_tier` / `business_id` for a
+  non-privileged writer. The provider maps field names and forwards; the DB is
+  the boundary (admin tooling can set `verified`/`featured`, an owner cannot).
+- `createVenue` → the **`createVenue` Edge Function** (see
+  `supabase/functions/README.md`) — `public.businesses` has no client INSERT.
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7)
 
 - [ ] Staging migration reconciled clean and a sample of users completed the
       "set your new password" flow and logged in.

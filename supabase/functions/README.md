@@ -3,10 +3,11 @@
 Deno / Supabase Edge Functions. Nothing here is bundled into the browser app —
 these run server-side and are the **only** place the service-role key is used.
 
-| Function | Mirrors (Base44) | Purpose |
-|---|---|---|
-| `updateMyProfile` | `functions/updateMyProfile.js` | a user edits their OWN profile — whitelisted descriptive fields only |
-| `deactivateMyAccount` | `functions/deactivateMyAccount.js` | a user soft-deactivates their OWN account (`status → 'deactivated'`) |
+| Function | Step | Mirrors (Base44) | Purpose |
+|---|---|---|---|
+| `updateMyProfile` | 6b | `functions/updateMyProfile.js` | a user edits their OWN profile — whitelisted descriptive fields only |
+| `deactivateMyAccount` | 6b | `functions/deactivateMyAccount.js` | a user soft-deactivates their OWN account (`status → 'deactivated'`) |
+| `createVenue` | 7 | `Venue.create` + business bootstrap | a user creates a venue; the function gets-or-creates the business it must belong to |
 
 `_shared/` — `http.ts` (CORS + JSON helpers), `auth.ts` (`resolveCaller` +
 `serviceClient`).
@@ -15,9 +16,11 @@ these run server-side and are the **only** place the service-role key is used.
 
 `public.profiles` UPDATE is `is_admin()`-only at the RLS layer (migration 0017)
 and `guard_profiles` (0015) blocks `status` / `coin_balance` / `is_verified` for
-non-privileged writers. A normal client therefore cannot self-write its profile.
-These functions are the sanctioned server-side write path — the same role the
-Base44 functions play. **No RLS policy or trigger was changed for Step 6b.**
+non-privileged writers — a normal client cannot self-write its profile.
+`public.businesses` has NO client INSERT policy and `venues.business_id` is NOT
+NULL — a client cannot bootstrap the business a venue needs. These functions are
+the sanctioned server-side write path for exactly those gaps, the same role the
+Base44 functions play. **No RLS policy or trigger was changed for Step 6b or 7.**
 
 ## Security model
 
@@ -34,6 +37,14 @@ Base44 functions play. **No RLS policy or trigger was changed for Step 6b.**
   field → 400. `avatar_url` is written to the `avatar_path` column.
 - `deactivateMyAccount` sets only `status='deactivated'` + `deactivation_reason`
   (trimmed to 500 chars).
+- `createVenue` whitelists descriptive venue fields only (`name, type, city,
+  address, lat, lng, timezone, description, logo_url→logo_path,
+  cover_url→cover_path, photos, music_genres, hours, phone, email, social_links`;
+  `type ∈ {club,lounge,restaurant,bar}`; `name` + `city` required). `verified` /
+  `verification_type` / `featured` / `subscription_tier` / `business_id` /
+  `owner_id` / `id` are never accepted. It gets-or-creates ONE business per
+  caller (the caller becomes a `business_owner` member) and inserts the venue
+  under it.
 - The service-role key comes from the platform-injected `SUPABASE_SERVICE_ROLE_KEY`
   env var and never leaves the function.
 
@@ -46,7 +57,7 @@ Base44 functions play. **No RLS policy or trigger was changed for Step 6b.**
 ## Deploy (staging)
 
 ```bash
-supabase functions deploy updateMyProfile deactivateMyAccount --project-ref <staging-ref>
+supabase functions deploy updateMyProfile deactivateMyAccount createVenue --project-ref <staging-ref>
 ```
 
 `SUPABASE_URL` / `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` are provided by

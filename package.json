@@ -16,6 +16,7 @@
     "test:rls": "vitest run --config vitest.rls.config.ts",
     "test:auth": "vitest run --config vitest.auth.config.ts",
     "test:profiles": "vitest run --config vitest.profiles.config.ts",
+    "test:venues": "vitest run --config vitest.venues.config.ts",
     "test:functions": "vitest run --config vitest.functions.config.ts",
     "test:migration": "vitest run --config vitest.migration.config.ts"
   },

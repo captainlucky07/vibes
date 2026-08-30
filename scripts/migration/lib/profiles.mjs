@@ -36,7 +36,16 @@ export const PROFILE_COLUMNS = [
   'deactivation_reason',
 ];
 
-/** Deep-ish equality good enough for scalars + string arrays. */
+/** Key-sorted JSON — stable across Postgres jsonb key reordering. */
+function stable(v) {
+  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
+  if (v && typeof v === 'object') {
+    return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(v);
+}
+
+/** Deep-ish equality good enough for scalars, string arrays and jsonb objects. */
 export function sameValue(a, b) {
   if (Array.isArray(a) || Array.isArray(b)) {
     const x = Array.isArray(a) ? a : [];
@@ -46,6 +55,7 @@ export function sameValue(a, b) {
   // treat null / undefined / '' as equivalent "empty" for text columns
   const empty = (v) => v === null || v === undefined || v === '';
   if (empty(a) && empty(b)) return true;
+  if (a && b && typeof a === 'object' && typeof b === 'object') return stable(a) === stable(b);
   if (typeof a === 'number' || typeof b === 'number') return Number(a) === Number(b);
   return a === b;
 }

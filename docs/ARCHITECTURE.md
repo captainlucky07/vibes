@@ -125,6 +125,7 @@ identical files via `supabase db push`.
 | 0016 | grants for `anon` / `authenticated` / `service_role` |
 | 0017 | `enable row level security` + all policies |
 | 0018 | Storage: `uploads` / `media` / `verification` buckets + `storage.objects` policies; `promoter_profiles.photo_path` (additive) |
+| 0019 | `verification_requests.application_id` FK → `business_applications` (additive, nullable, `on delete set null`) |
 
 Edge Functions (`supabase/functions/`): `_shared/auth.ts` + `_shared/http.ts`,
 then one folder per function. Pattern:
@@ -139,7 +140,7 @@ then one folder per function. Pattern:
 
 Live functions: `updateMyProfile`, `deactivateMyAccount`, `createVenue`,
 `respondEventArtist`, `respondStaffAssociation`, `awardCheckInCoins`,
-`viewVerificationDoc`, `createBusinessApplication`.
+`viewVerificationDoc`, `createBusinessApplication`, `submitVerificationDocument`.
 
 `awardCheckInCoins` (Step 12) is the coin-award path: it verifies the caller,
 validates the venue (and that any event belongs to it), then — as the service
@@ -154,6 +155,17 @@ ledger-write failure it compensates by zeroing the check-in it just wrote.
 the caller is a platform admin (verified token + `user_roles`), then mints a
 300-second signed URL for a private `verification` bucket object as the service
 role. It never returns the service-role key or the object bytes.
+
+`submitVerificationDocument` (Step 14C) is the verified-caller path for attaching
+a private document to a business application: it resolves `application_id →
+business_id`, confirms the caller is a member of that business, get-or-creates the
+one open `verification_requests` row for the subject (stamping `application_id`),
+validates that the supplied storage path sits in the caller's own
+`verification/{uid}/` folder and the object exists, then inserts the
+`verification_documents` row. Client-supplied `owner_id` / `request_id` are never
+trusted; `status` may only be `'uploaded'`. On a document-insert failure it rolls
+back a request it just created and removes the just-uploaded object (only when
+nothing else references it).
 
 ### Storage (Step 13)
 
@@ -214,6 +226,37 @@ consumer): `address`, `website`, `social_links`, `representative_name`,
 `city` derives from the linked venue.) **No new migration** — 0005 already holds
 every mapped field.
 
+### Verification (Step 14C)
+
+`services/verification` exposes the Base44 `VerificationDocument` contract
+(`list` / `create`) plus `viewVerificationDoc` (Step 13, unchanged). Supabase
+splits it: `verification_documents` (file + metadata) hangs off a
+`verification_requests` row (the review lifecycle), which points at the subject
+(`subject_type='business'`, `subject_id=businesses.id`) and — via the additive
+**migration 0019** — the `business_applications` row that prompted it. That
+`application_id` edge is what lets `listVerificationDocuments` return a
+document's Base44 `application_id`, which the admin console groups by. The
+**Base44 `VerificationDocument.id` is preserved** as `verification_documents.id`.
+
+Reads are direct + RLS'd: `verification_documents_select` is
+`uploaded_by = auth.uid() OR is_admin()`, so an owner sees only what they
+uploaded and an admin sees all; the list uses an inner `verification_requests`
+embed for the `applicant_type` filter. `createVerificationDocument` goes through
+the **`submitVerificationDocument` Edge Function** (subject resolution + request
+get-or-create + storage-path validation must be one server operation).
+`file_uri` is the **private** `verification/{uid}/{uuid}.{ext}` path, never a
+public URL — real access is the admin-only 300s signed URL from
+`viewVerificationDoc`. Professional-profile verification is unchanged
+(`verification_status → 'pending'` on the `artists` service; no document).
+
+**Dropped:** nothing — every Base44 `VerificationDocument` field maps
+(`owner_id→uploaded_by`, `applicant_type→subject_type`, `application_id→` the
+request link, `document_type→doc_type`, `document_label→doc_label`,
+`file_uri→storage_path`). The migration fetches each private Base44 file via a
+short-lived signed URL (`@base44/sdk` `CreateFileSignedUrl`) and re-homes it to
+the `verification` bucket; a failed download leaves the source untouched and
+creates **no** row.
+
 ---
 
 ## 4. Migration strategy
@@ -254,10 +297,12 @@ every mapped field.
 
 | Migrated to Supabase (staging) | Still on Base44 |
 | --- | --- |
-| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards`, `storage`, `businesses` | everything else |
+| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards`, `storage`, `businesses`, `verification` | everything else |
 
 Staging build sets
-`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards/storage/businesses=supabase`.
+`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards/storage/businesses/verification=supabase`.
+`verification` needs `storage` + `businesses` on Supabase too (private uploads +
+the `application_id` bridge).
 `businesses` = the `BusinessApplication` CRUD; the `businesses` / `business_members`
 identity is already synthesised for every venue owner (Step 7 `createVenue`).
 Production sets no flags (all Base44). `event_artists` follows
@@ -290,12 +335,16 @@ a fixed list — re-check before each step):
    `migrate-business-applications.mjs` reuses the `createVenue`-synthesised
    business per owner. Establishes the verification bridge. Then `subscriptions`,
    `promotions`, `bookings`.
-7. `verification` — the `verification` bucket + `viewVerificationDoc` (Step 13)
-   and the `business_applications` subject bridge (Step 14B) now exist. This step
-   wires `listVerificationDocuments` / `createVerificationDocument` (get-or-create
-   a `verification_requests` row for the subject) and copies the Base44 private
-   objects (each needs a Base44 `CreateFileSignedUrl` to fetch).
-8. `tonight` — last; ideally becomes a server-side ranked-rails RPC.
+7. ~~`verification`~~ — **done (Step 14C)**: `createVerificationDocument` →
+   `submitVerificationDocument` Edge Function (subject resolution +
+   `verification_requests` get-or-create + storage-path validation);
+   `listVerificationDocuments` direct RLS'd read. Migration 0019 adds
+   `verification_requests.application_id` so a document round-trips to its Base44
+   `application_id`. `migrate-verification.mjs` fetches each private Base44 file
+   via a signed URL and re-homes it; a failed download creates no row.
+8. `subscriptions` / `promotions` / `bookings` — commerce (`0011`).
+9. `tonight` — last; ideally becomes a server-side ranked-rails RPC.
+10. admin surfaces — re-verify each flow after its domain moves.
 9. admin surfaces — re-verify each flow after its domain moves.
 
 Known schema gaps to resolve **before** the affected step (do not create a
@@ -450,6 +499,32 @@ migration for these without sign-off):
     `skipped(duplicate-open)` / `deduplicatedOpen`.
   - The verification-document / `verification_requests` migration is **NOT** in
     this step.
+- **Step 14C (verification) — decisions carried:**
+  - **Additive migration 0019** — `verification_requests.application_id` (nullable
+    FK → `business_applications`, `on delete set null`). The schema linked a
+    request to a *business*, not an *application*, so a document's Base44
+    `application_id` could not be recovered on read (the admin console groups by
+    it). No RLS / guard / enum / existing-column change; 0001–0018 untouched.
+  - **`createVerificationDocument` is an Edge Function** (`submitVerificationDocument`)
+    — subject resolution (`application_id → business_id`), membership check,
+    `verification_requests` get-or-create (stamping `application_id`), and
+    storage-path validation (own `verification/{uid}/` folder, object exists) are
+    one server operation. `listVerificationDocuments` is a direct RLS'd read.
+  - **The Base44 `VerificationDocument.id` is preserved** as
+    `verification_documents.id`. No fields dropped — every Base44 field maps.
+  - **`file_uri` stays a private path** (`verification/{uid}/{uuid}.{ext}`), never
+    a public URL. Access is the admin-only 300s signed URL (`viewVerificationDoc`,
+    unchanged).
+  - **One open `verification_request` per business** — all of a business's
+    documents attach to it; the request carries the newest `application_id`. The
+    migration fetches each private Base44 file via `CreateFileSignedUrl` and
+    re-homes it; a failed download leaves the source untouched and creates no row.
+    `reconcile-verification.mjs` covers preserved-id / subject / dangling-object /
+    field / one-open-request, plus `--orphans` (unreferenced bucket objects, info).
+  - `viewVerificationDoc` still returns its `document` field in raw Supabase
+    column shape (no consumer reads it) — left unchanged.
+  - **No React component changed.** `DocUpload.jsx` / `Verification.jsx` /
+    `AdminBusinessApps.jsx` consume the same Base44-shaped provider return.
 
 ---
 
@@ -543,6 +618,7 @@ implementation changed; do not weaken a test to get green.
 | Rewards | `npm run test:rewards` | local Supabase stack |
 | Storage | `npm run test:storage` | local stack (storage service) |
 | Businesses (BusinessApplication) | `npm run test:businesses` | local stack + Edge Runtime |
+| Verification | `npm run test:verification` | local stack + Edge Runtime |
 | Edge Functions | `npm run test:functions` | local stack + Edge Runtime |
 | Migration tooling | `npm run test:migration` | local Supabase stack |
 | DB lint | `npx supabase db lint` | local Supabase stack |

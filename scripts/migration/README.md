@@ -18,6 +18,8 @@ scripts/migration/
   migrate-storage.mjs     dry-run / apply / reconcile  → Supabase (staging)  [Step 13: media URLs → the `media` bucket]
   export-business-applications.mjs  one-time export from Base44 → JSON       [Step 14B]
   migrate-business-applications.mjs dry-run / apply / reconcile → Supabase (staging)  [Step 14B: BusinessApplication → businesses + business_applications]
+  export-verification.mjs   one-time export from Base44 → JSON              [Step 14C]
+  migrate-verification.mjs  dry-run / apply / reconcile → Supabase (staging) [Step 14C: VerificationDocument → verification_requests + verification_documents + private files]
   lib/
     mapping.mjs            PURE Base44→Supabase field mapping (fully unit-tested)
     config.mjs             env + the staging safety gate
@@ -45,6 +47,8 @@ scripts/migration/
     reconcile-storage.mjs    read-only: unmigrated URLs, dangling paths, orphan objects (Step 13)
     business-applications.mjs   BusinessApplication plan + engine (Step 14B; get-or-creates businesses + owner membership, preserves the Base44 UUID)
     reconcile-business-applications.mjs   read-only: preserved-id / field / one-open-app-per-business checks (Step 14B)
+    verification.mjs            VerificationDocument plan + engine (Step 14C; resolves application→business subject, get-or-creates the request, fetches + re-homes the private file, preserves the Base44 UUID)
+    reconcile-verification.mjs  read-only: preserved-id / subject / dangling-object / one-open-request checks (Step 14C)
   __tests__/                npm run test:migration
 ```
 
@@ -675,7 +679,56 @@ business — the browser never INSERTs `businesses`.
 
 ---
 
-## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12 / 13 / 14B)
+## Step 14C — Verification documents migration (staging only)
+
+`export-verification.mjs` (one-time Base44 pull) → `staging-verification.json`,
+then `migrate-verification.mjs --file staging-verification.json [--apply]
+[--limit N]`.
+
+One Base44 `VerificationDocument` → a `verification_documents` row hanging off
+**one open `verification_requests` row per business**:
+
+- the Base44 `application_id` (a preserved `business_applications.id`, Step 14B)
+  → `business_id` → the request's `subject_type='business'` / `subject_id`. The
+  request also records `application_id` (migration **0019**).
+- the doc's owner must be a member of that business — else `skipped(owner-not-member)`;
+  an unresolved owner / application → `skipped(owner|application-unresolved)`.
+- the Base44 `VerificationDocument.id` (a v4 UUID) is **reused as-is** as the PK.
+- the **private** Base44 file is fetched with a short-lived signed URL
+  (`@base44/sdk` `asServiceRole.integrations.Core.CreateFileSignedUrl`, so
+  `--apply` needs `BASE44_APP_ID` + `BASE44_ADMIN_TOKEN`) and re-homed to
+  `verification/{uploaded_by}/{uuid}.{ext}`. A failed download leaves the source
+  untouched and creates **no** row (`skipped(download-failed)`) — never a
+  dangling document.
+- `MIGRATION_TARGET ∈ {local,staging}` gate. Idempotent (preserved id → match).
+- `reconcile-verification.mjs` (read-only): preserved-id, subject (`request.subject_id`
+  must be the business), storage folder = `uploaded_by`, the Storage object must
+  exist, field-level, and one-open-request-per-business. `--orphans` also walks
+  the `verification` bucket for objects no document references (info only). A
+  dry-run never fetches or writes.
+
+```bash
+# dry run (no writes, no Base44 calls)
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-verification.mjs --file staging-verification.json
+
+# apply
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  BASE44_APP_ID=… BASE44_ADMIN_TOKEN=… \
+  node scripts/migration/migrate-verification.mjs --file staging-verification.json --apply
+
+# reconcile + scan the bucket for orphaned objects
+… node scripts/migration/migrate-verification.mjs --file staging-verification.json --orphans
+```
+
+The `verification` provider stays behind `VITE_BACKEND_verification` (unset in
+production); it needs `storage` + `businesses` on Supabase too.
+`createVerificationDocument` runs as the `submitVerificationDocument` Edge
+Function.
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12 / 13 / 14B / 14C)
 
 - [ ] Staging migration reconciled clean and a sample of users completed the
       "set your new password" flow and logged in.

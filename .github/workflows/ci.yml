@@ -134,6 +134,9 @@ jobs:
       - name: Businesses domain suite
         run: npm run test:businesses
 
+      - name: Verification domain suite
+        run: npm run test:verification
+
       - name: Edge Function suite
         run: npm run test:functions
 

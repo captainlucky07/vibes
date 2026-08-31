@@ -455,6 +455,16 @@ verify_jwt = false
 [functions.createBusinessApplication]
 verify_jwt = false
 
+# Phase 1 Step 14C — attach a private verification document to a business
+# application. `verification_documents.request_id` is NOT NULL and the
+# `verification_request` must point at the caller's business and be created
+# 'pending' under a one-open-request-per-subject index; the client only has a
+# Base44 `application_id`. This function (verified caller, service role) resolves
+# the subject, proves ownership, get-or-creates the request (stamping
+# `application_id`), validates the uploaded object, and inserts the document.
+[functions.submitVerificationDocument]
+verify_jwt = false
+
 [analytics]
 enabled = true
 port = 54327

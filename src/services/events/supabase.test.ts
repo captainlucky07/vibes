@@ -19,18 +19,26 @@ describe('events provider — contract, delegation, no secret / direct-import le
     ].sort());
   });
 
-  it('EventArtist + CommunityEvent are delegated to base44 (still Base44 in Step 8)', async () => {
+  it('CommunityEvent is still delegated to base44; EventArtist is native Supabase (Step 9)', async () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const src = readFileSync(join(process.cwd(), 'src/services/events/supabase.ts'), 'utf8');
     expect(src).toContain("import('./base44')");
-    for (const fn of ['listEventArtists', 'createEventArtist', 'respondEventArtist',
-      'listCommunityEvents', 'createCommunityEvent', 'updateCommunityEvent'] as const) {
+    // CommunityEvent — still a thin lazy delegate to ./base44
+    for (const fn of ['listCommunityEvents', 'createCommunityEvent', 'updateCommunityEvent'] as const) {
       expect(typeof events[fn], `${fn} must be callable`).toBe('function');
-      // each is a thin wrapper that lazily delegates to ./base44
       expect(src, `${fn} delegates to base44`).toMatch(new RegExp(`m\\.${fn}\\(`));
     }
-    // and the 4 venue-Event functions are implemented natively here (no delegation)
+    // EventArtist — native here now (artists migrated in Step 9). No base44 delegation.
+    for (const fn of ['listEventArtists', 'createEventArtist', 'respondEventArtist'] as const) {
+      expect(typeof events[fn], `${fn} must be callable`).toBe('function');
+      expect(src, `${fn} must not delegate to base44`).not.toMatch(new RegExp(`m\\.${fn}\\(`));
+    }
+    expect(src, 'listEventArtists is a direct query').toContain('export async function listEventArtists');
+    expect(src, 'createEventArtist is a direct RLS insert').toContain('export async function createEventArtist');
+    expect(src, 'respondEventArtist goes through the Edge Function')
+      .toMatch(/functions\.invoke<[^>]*>\('respondEventArtist'/);
+    // the 4 venue-Event functions are implemented natively here
     for (const fn of ['listEvents', 'getEvent', 'createEvent', 'updateEvent'] as const) {
       expect(src).toContain(`export async function ${fn}`);
     }

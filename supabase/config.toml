@@ -422,6 +422,16 @@ verify_jwt = false
 [functions.createVenue]
 verify_jwt = false
 
+# Phase 1 Step 9 — the artist side of a lineup booking (event_artists UPDATE is
+# `requested_by = auth.uid() OR is_admin()`, so the artist can't confirm/decline
+# directly) and the venue side of a staff association (guard_staff_assoc blocks
+# the approval fields for a non-privileged writer). Same self-verification pattern.
+[functions.respondEventArtist]
+verify_jwt = false
+
+[functions.respondStaffAssociation]
+verify_jwt = false
+
 [analytics]
 enabled = true
 port = 54327

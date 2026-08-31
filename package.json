@@ -18,6 +18,7 @@
     "test:profiles": "vitest run --config vitest.profiles.config.ts",
     "test:venues": "vitest run --config vitest.venues.config.ts",
     "test:events": "vitest run --config vitest.events.config.ts",
+    "test:artists": "vitest run --config vitest.artists.config.ts",
     "test:functions": "vitest run --config vitest.functions.config.ts",
     "test:migration": "vitest run --config vitest.migration.config.ts"
   },

@@ -178,16 +178,18 @@ Live functions: `updateMyProfile`, `deactivateMyAccount`, `createVenue`.
 
 | Migrated to Supabase (staging) | Still on Base44 |
 | --- | --- |
-| `auth`, `profiles`, `venues`, `events` | everything else |
+| `auth`, `profiles`, `venues`, `events`, `artists` (+ `event_artists`) | everything else |
 
-Staging build sets `VITE_BACKEND_auth/profiles/venues/events=supabase`.
-Production sets no flags (all Base44).
+Staging build sets `VITE_BACKEND_auth/profiles/venues/events/artists=supabase`.
+Production sets no flags (all Base44). `event_artists` (owned by the `events`
+seam) follows `VITE_BACKEND_events=supabase`; migrate `artists` first so its
+`artist_id` FK resolves.
 
 **Dependency-aware order** (derived from foreign keys + the Base44 functions, not
 a fixed list — re-check before each step):
 
-1. `artists` / `promoter_profiles` / `staff_profiles` + `event_artists` — unblocks the event lineup and staff associations.
-2. `follows`, `reviews` — dependencies satisfied, low risk.
+1. ~~`artists` / `promoter_profiles` / `staff_profiles` + `event_artists`~~ — **done (Step 9)**: `respondEventArtist` + `respondStaffAssociation` Edge Functions.
+2. `follows`, `reviews` — dependencies satisfied, low risk. **Next.**
 3. `posts`, `comments`.
 4. `storage` — buckets + RLS + object copy + URL rewrite. Must precede any
    production cutover of a media-bearing domain.
@@ -208,6 +210,21 @@ migration for these without sign-off):
 - **Promotion** (legacy per-venue offers) — no Supabase table; only `campaigns` +
   `promotion_products` exist. Decide: fold into `campaigns`, add a table, or
   retire the surface.
+- **Step 9 (artists) — decisions carried, no schema change made:**
+  - `PromoterProfile.photo_url` has no `public.promoter_profiles` column. The
+    PromoterDashboard photo uploader will not persist under Supabase. Decide: add
+    `promoter_profiles.photo_path`.
+  - Staff-association approval also sets `verification_status='verified'` (the
+    Base44 coupling, **preserved** — `AdminVerifications.jsx` has no separate
+    staff-identity-verification action). Decouple as a follow-up (a small UI
+    change, no schema change).
+  - `guard_pro_verification` / `guard_staff_assoc` are `BEFORE UPDATE` only; a
+    direct INSERT with a privileged status is not DB-blocked (true on Base44
+    too). Step 9 providers do not forward `verification_status` /
+    `association_status` on CREATE. Follow-up: `BEFORE INSERT` guards.
+  - `EventArtist.role` (free text) has no column — the `public.ea_billing` enum
+    is used, defaulting to `'support'` (the app only sends `'performer'` and
+    never displays it).
 
 ---
 
@@ -294,6 +311,7 @@ implementation changed; do not weaken a test to get green.
 | Profiles | `npm run test:profiles` | local Supabase stack |
 | Venues | `npm run test:venues` | local Supabase stack |
 | Events | `npm run test:events` | local Supabase stack |
+| Artists | `npm run test:artists` | local Supabase stack |
 | Edge Functions | `npm run test:functions` | local stack + Edge Runtime |
 | Migration tooling | `npm run test:migration` | local Supabase stack |
 | DB lint | `npx supabase db lint` | local Supabase stack |

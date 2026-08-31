@@ -11,6 +11,7 @@ scripts/migration/
   migrate-profiles.mjs    dry-run / apply / reconcile  → Supabase (staging)  [Step 6: profiles]
   migrate-venues.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 7: venues]
   migrate-events.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 8: events]
+  migrate-artists.mjs     dry-run / apply / reconcile  → Supabase (staging)  [Step 9: artists + event_artists]
   lib/
     mapping.mjs            PURE Base44→Supabase field mapping (fully unit-tested)
     config.mjs             env + the staging safety gate
@@ -23,6 +24,8 @@ scripts/migration/
     reconcile-venues.mjs     venues field-level reconciliation (Step 7, read-only)
     events.mjs              events plan + engine (Step 8; resolves migrated venue ids)
     reconcile-events.mjs     events reconciliation (Step 8; compares instants, not strings)
+    artists.mjs             artist/promoter/staff + event_artists plan + engines (Step 9)
+    reconcile-artists.mjs    artists-domain field-level reconciliation (Step 9, read-only)
   __tests__/                npm run test:migration
 ```
 
@@ -282,12 +285,11 @@ MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
   instant), publication status, featured, media, ticketing, counters, other
   fields, the venue relationship and the promoter link.
 
-### NOT migrated by Step 8
+### NOT migrated by Step 8 (updated by Step 9)
 
-- **`event_artists`** (`listEventArtists` / `createEventArtist` /
-  `respondEventArtist`) — `public.event_artists.artist_id` REFERENCES
-  `public.artists`, and the artists domain is still Base44. `events/supabase.ts`
-  delegates these to `./base44` (lazy import) so the seam stays intact.
+- **`event_artists`** — MIGRATED IN STEP 9 (see below). `events/supabase.ts` now
+  queries `public.event_artists` natively; `respondEventArtist` goes through the
+  Edge Function.
 - **`CommunityEvent`** — Base44 `CommunityEvent` carries `event_type`,
   `privacy`, `rules`, `lat`, `lng` and a moderation `status`
   (active|flagged|removed) with **no `public.events` column**. Merging it into
@@ -309,7 +311,70 @@ MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
 
 ---
 
-## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8)
+## Step 9 — Artists domain (staging read cutover)
+
+`migrate-artists.mjs --file <artists.json> [--apply]`. The export file is a JSON
+object with any of `{ artists, promoters, staff, eventArtists }` array keys.
+Prereqs: Step 5 (users), Step 7 (venues), Step 8 (events).
+
+- **Artist / PromoterProfile / StaffProfile** → `public.artists` /
+  `public.promoter_profiles` / `public.staff_profiles`. `user_id` resolves to
+  the Step-5 auth id; an unresolved user → `skipped(user-unresolved)`, never a
+  fabricated profile. `unique(user_id)` is enforced by processing newest-first
+  and skipping later rows per user (`skipped(duplicate-user)`, reported).
+- **StaffProfile.venue_id** resolves to a migrated venue (Step 7). An unresolved
+  venue → the staff row still migrates with `venue_id` null and any
+  `pending`/`approved` association downgraded to `none` (loudly noted) — never a
+  fabricated venue. `approved_by` resolves via the auth-id index (null + note if
+  not).
+- **EventArtist** → `public.event_artists`. `event_id` (Step 8) and `artist_id`
+  (this step) must both resolve, else `skipped(event-unresolved)` /
+  `skipped(artist-unresolved)`. `unique(event_id, artist_id)` enforced like the
+  profiles. `requested_by` resolves via the auth-id index.
+- IDs: the Base44 UUID is preserved as the PK. `created_date` → `created_at`
+  preserved on INSERT; `staff_profiles.approved_at` preserved. Drift on an
+  existing row is reported, never overwritten.
+- Reconciliation (`reconcile-artists.mjs`, read-only) compares every owned
+  column, the `user_id` / `venue_id` / `event_id`+`artist_id` relationships, and
+  the timestamps by instant. `skipped` rows are reported but do not fail it.
+
+### Schema gaps carried as compatibility mappings (no schema change — Step 9 audit)
+
+| Base44 field | Handling |
+| --- | --- |
+| `Artist.verification_type` | no `public.artists` column — dropped + noted |
+| `Artist.account_status` | `'suspended'` folds into `verification_status` |
+| `Artist.verified` / staff `verified` | derived on read (`verification_status === 'verified'`) |
+| `PromoterProfile.photo_url` | **no column** — dropped + noted. The PromoterDashboard photo uploader will not persist under Supabase. Decision pending: add `promoter_profiles.photo_path`. |
+| `EventArtist.role` | no column; `public.ea_billing` enum instead. The app only ever sends `'performer'` (never displayed) → `billing` takes its `'support'` default; a real billing word is kept. |
+| staff association ⇒ `verification_status='verified'` | the Base44 coupling is **preserved** by `respondStaffAssociation` (the admin UI has no separate staff-identity-verification action). Decouple as a follow-up. |
+| `guard_pro_verification` / `guard_staff_assoc` are BEFORE UPDATE only | a direct INSERT with a privileged status is not DB-blocked (true on Base44 too). The Step 9 providers never forward `verification_status` / `association_status` on CREATE. Follow-up: add BEFORE INSERT guards (schema change — flagged, not done). |
+
+### Artist writes
+
+- `listArtists` / `getArtist` / `listPromoterProfiles` / `listStaffProfiles` →
+  direct Supabase reads (`*_select` is `using(true)`). Staff list embeds
+  `venues(name)` for `venue_name`.
+- `createArtist` / `updateArtist` (+ promoter / staff) → direct RLS'd write.
+  `*_insert` requires `user_id = auth.uid()` (the provider stamps it from the
+  verified session); `*_update` is `user_id = auth.uid() OR is_admin()`;
+  `guard_pro_verification` enforces the `none|rejected → pending` self-transition
+  (an admin / the service role sets any value). No Edge Function.
+- **`respondEventArtist`** Edge Function (`{ event_artist_id, action:
+  'confirm'|'decline' }`) — the artist is not `event_artists.requested_by`, so
+  RLS blocks a direct write. Verifies the caller owns the referenced artist (or
+  is admin), then sets `status` + `responded_at`.
+- **`respondStaffAssociation`** Edge Function (`{ staff_profile_id, action:
+  'approve'|'reject' }`) — `guard_staff_assoc` blocks the approval fields for a
+  non-privileged writer. Verifies the caller is admin OR a `business_owner`
+  member of the business that owns the venue (the Supabase equivalent of Base44's
+  `venue.owner_id === caller`), then sets `association_status` / `approved_by` /
+  `approved_at` (+ `verification_status='verified'` on approve — see the gap
+  table).
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9)
 
 - [ ] Staging migration reconciled clean and a sample of users completed the
       "set your new password" flow and logged in.

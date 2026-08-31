@@ -113,6 +113,9 @@ jobs:
       - name: Events domain suite
         run: npm run test:events
 
+      - name: Artists domain suite
+        run: npm run test:artists
+
       - name: Edge Function suite
         run: npm run test:functions
 

@@ -13,6 +13,7 @@ scripts/migration/
   migrate-events.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 8: events]
   migrate-artists.mjs     dry-run / apply / reconcile  → Supabase (staging)  [Step 9: artists + event_artists]
   migrate-social.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 10: follows + reviews]
+  migrate-content.mjs     dry-run / apply / reconcile  → Supabase (staging)  [Step 11: posts + comments + likes]
   lib/
     mapping.mjs            PURE Base44→Supabase field mapping (fully unit-tested)
     config.mjs             env + the staging safety gate
@@ -30,6 +31,10 @@ scripts/migration/
     follows.mjs             follows plan + engine (Step 10; polymorphic target_id → typed FK columns)
     reviews.mjs             reviews plan + engine (Step 10; text↔body, rating 1-5, one-per-author)
     reconcile-social.mjs     follows + reviews reconciliation (Step 10, read-only)
+    posts.mjs               posts plan + engine (Step 11; type↔media_kind, media_url kept verbatim)
+    comments.mjs            comments plan + engine (Step 11; text↔body, post FK resolved)
+    likes.mjs               likes plan + engine (Step 11; composite PK (post_id,user_id))
+    reconcile-content.mjs    posts + comments + likes reconciliation (Step 11, read-only)
   __tests__/                npm run test:migration
 ```
 
@@ -444,7 +449,67 @@ object: `{ "follows": [...], "reviews": [...] }`. Prereqs: Steps 5, 7, 8, 9.
 
 ---
 
-## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10)
+## Step 11 — Posts + Comments + Likes domains (staging read cutover)
+
+`migrate-content.mjs --file <content.json> [--apply]`. The export file is a JSON
+object: `{ "posts": [...], "comments": [...], "likes": [...] }`. Prereqs: Steps
+5, 7, 8. Order: posts -> comments (needs posts) -> likes (needs posts).
+**No Edge Function.** Likes are part of the `posts` domain seam.
+
+### Posts -> `public.posts`
+
+- `user_id` -> `author_id` (resolved via the auth-id index; unresolved ->
+  `skipped(author-unresolved)`).
+- `user_name` -> `author_name`, `user_avatar` -> `author_avatar` (real columns).
+- `type` (photo|video|checkin) -> `media_kind` (photo|video|none): checkin->none.
+- **`media_url` -> `media_path` VERBATIM** — a Base44 CDN URL. Step 11 does NOT
+  migrate storage; these URLs are never rewritten.
+- `venue_id` / `event_id` resolved against migrated ids; unresolved -> null + a
+  loud note (the FK is `on delete set null` — a post without its venue is still
+  valid). NEVER a fabricated venue/event.
+- `venue_name` / `event_name` dropped (no columns — derived on read).
+- `likes_count` / `comments_count` migrated as a STATIC snapshot.
+- id + `created_date` -> `created_at` preserved on INSERT; drift reported.
+
+### Comments -> `public.comments`
+
+- `user_id` -> `author_id`, `text` -> `body`; `user_name` / `user_avatar`
+  dropped (no columns — derived on read).
+- `post_id` resolved against migrated posts; unresolved ->
+  `skipped(post-unresolved)`, reported, never fabricated.
+
+### Likes -> `public.likes`
+
+- PK is the composite `(post_id, user_id)` — no `id` column. The Base44
+  `Like.id` is dropped.
+- `user_id` / `post_id` resolved; unresolved -> skipped + reported.
+- Dedupe on `(post_id, user_id)`: newest kept, rest `skipped(duplicate-like)`.
+- A like either exists or does not -> a re-run is `unchanged`.
+
+### Reconciliation (`reconcile-content.mjs`, read-only)
+
+- **posts:** every owned column + `author_id` / `venue_id` / `event_id` +
+  `created_at` (by instant). An unresolved source venue/event -> `venue_id` /
+  `event_id` null is `info`, not `error`.
+- **comments:** `body` / `status` + `post_id` / `author_id` + `created_at`.
+- **likes:** existence + `created_at`.
+- `user_name` / `venue_name` / `event_name` are NOT compared (derived).
+  Skipped / unmappable rows are reported, not failures.
+
+### Follow / like writes (provider)
+
+- `listPosts` / `listComments` -> direct reads (embeds: `profiles_public!author_id`,
+  `venues(name)`, `events(title)`).
+- `createPost` / `updatePost` / `createComment` -> direct RLS'd writes;
+  `author_id` stamped from the session. `updatePost` throws "not permitted" for
+  a non-owner non-moderator (venue-owner moderation of a customer's post is not
+  covered — the same as Base44).
+- `createLike` / `deleteLikes` -> direct RLS'd; `user_id` from the session; a
+  repeat like is idempotent (`(post_id, user_id)` PK).
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11)
 
 - [ ] Staging migration reconciled clean and a sample of users completed the
       "set your new password" flow and logged in.

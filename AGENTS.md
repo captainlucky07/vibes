@@ -66,6 +66,7 @@ npm run test:venues
 npm run test:events
 npm run test:artists
 npm run test:social
+npm run test:content
 npm run test:functions
 npm run test:migration
 npx supabase db lint

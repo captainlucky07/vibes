@@ -119,6 +119,9 @@ jobs:
       - name: Social (follows + reviews) domain suite
         run: npm run test:social
 
+      - name: Content (posts + comments + likes) domain suite
+        run: npm run test:content
+
       - name: Edge Function suite
         run: npm run test:functions
 

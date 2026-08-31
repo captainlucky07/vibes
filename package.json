@@ -20,6 +20,7 @@
     "test:events": "vitest run --config vitest.events.config.ts",
     "test:artists": "vitest run --config vitest.artists.config.ts",
     "test:social": "vitest run --config vitest.social.config.ts",
+    "test:content": "vitest run --config vitest.content.config.ts",
     "test:functions": "vitest run --config vitest.functions.config.ts",
     "test:migration": "vitest run --config vitest.migration.config.ts"
   },

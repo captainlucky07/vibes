@@ -178,20 +178,20 @@ Live functions: `updateMyProfile`, `deactivateMyAccount`, `createVenue`.
 
 | Migrated to Supabase (staging) | Still on Base44 |
 | --- | --- |
-| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews` | everything else |
+| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments` | everything else |
 
 Staging build sets
-`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews=supabase`.
-Production sets no flags (all Base44). `event_artists` (owned by the `events`
-seam) follows `VITE_BACKEND_events=supabase`; migrate `artists` first so its
-`artist_id` FK resolves.
+`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments=supabase`.
+Production sets no flags (all Base44). `event_artists` follows
+`VITE_BACKEND_events`; **`likes` follow `VITE_BACKEND_posts`** (`createLike` /
+`deleteLikes` are part of the `posts` contract, not a separate `services/likes`).
 
 **Dependency-aware order** (derived from foreign keys + the Base44 functions, not
 a fixed list — re-check before each step):
 
 1. ~~`artists` / `promoter_profiles` / `staff_profiles` + `event_artists`~~ — **done (Step 9)**: `respondEventArtist` + `respondStaffAssociation` Edge Functions.
 2. ~~`follows`, `reviews`~~ — **done (Step 10)**: direct RLS'd providers, no Edge Function. `follows` polymorphic `target_id` → typed FK columns; `reviews` `text`↔`body` + `user_name` derived.
-3. `posts`, `comments` — **next.**
+3. ~~`posts`, `comments`~~ (+ `likes`) — **done (Step 11)**: direct RLS'd, no Edge Function. `type`↔`media_kind` (checkin↔none), `media_url`↔`media_path` (Base44 CDN URLs kept), `venue_name`/`event_name` + comment `user_name`/`user_avatar` derived via embeds. Media stays on the Base44 CDN — storage is its own step.
 4. `storage` — buckets + RLS + object copy + URL rewrite. Must precede any
    production cutover of a media-bearing domain.
 5. `checkins` + `rewards` — together; a coin-award Edge Function writes the
@@ -243,6 +243,27 @@ migration for these without sign-off):
   - `reviews.rating CHECK (1..5)`: a Base44 review with a non-integer or
     out-of-range rating is `unmappable` (skipped + reported — **never**
     silently rounded); `createReview` surfaces the DB error.
+- **Step 11 (posts + comments + likes) — decisions carried, no schema change:**
+  - **Media stays on the Base44 CDN.** `media_url` ↔ `media_path` verbatim;
+    Step 11 migrates posts at the data/service layer only. The dedicated
+    Storage migration is a later step and never rewrites these URLs.
+  - `posts.likes_count` / `posts.comments_count` stay **static snapshots** (like
+    `follower_count`). Making them live = insert/delete triggers on
+    `likes` / `comments` + a backfill = a future, separately-approved change.
+  - `Post.type` (photo|video|checkin) ↔ `media_kind` (photo|video|none):
+    `checkin` ↔ `none` (the app uses "checkin" to mean "post with no media").
+  - `Post.venue_name` / `Post.event_name` and `Comment.user_name` /
+    `Comment.user_avatar` have no columns — derived on read (`venues(name)` /
+    `events(title)` / `profiles_public`). The `profiles_public` embed needs the
+    `!author_id` FK hint (`likes` / `comments` create a second m2m relationship).
+  - `public.likes` PK is `(post_id, user_id)` — no `id` column. Migration drops
+    the Base44 `Like.id`; the provider's `LikeRef` is `{ user_id, post_id }`.
+  - **Venue-owner post moderation** (`BizContent` hides a customer's post at
+    their venue): `posts_update` is `author OR moderator`, so a venue owner
+    can only moderate their *own* posts. This is the same limitation as Base44
+    (`created_by_id OR admin`). `updatePost` throws "not permitted" for a
+    non-owner non-moderator. Fixing it (venue-scoped moderation) is a future
+    decision — not done in Step 11.
 
 ---
 
@@ -331,6 +352,7 @@ implementation changed; do not weaken a test to get green.
 | Events | `npm run test:events` | local Supabase stack |
 | Artists | `npm run test:artists` | local Supabase stack |
 | Social (follows + reviews) | `npm run test:social` | local Supabase stack |
+| Content (posts + comments + likes) | `npm run test:content` | local Supabase stack |
 | Edge Functions | `npm run test:functions` | local stack + Edge Runtime |
 | Migration tooling | `npm run test:migration` | local Supabase stack |
 | DB lint | `npx supabase db lint` | local Supabase stack |

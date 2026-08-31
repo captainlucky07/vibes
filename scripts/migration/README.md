@@ -12,6 +12,7 @@ scripts/migration/
   migrate-venues.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 7: venues]
   migrate-events.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 8: events]
   migrate-artists.mjs     dry-run / apply / reconcile  → Supabase (staging)  [Step 9: artists + event_artists]
+  migrate-social.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 10: follows + reviews]
   lib/
     mapping.mjs            PURE Base44→Supabase field mapping (fully unit-tested)
     config.mjs             env + the staging safety gate
@@ -26,6 +27,9 @@ scripts/migration/
     reconcile-events.mjs     events reconciliation (Step 8; compares instants, not strings)
     artists.mjs             artist/promoter/staff + event_artists plan + engines (Step 9)
     reconcile-artists.mjs    artists-domain field-level reconciliation (Step 9, read-only)
+    follows.mjs             follows plan + engine (Step 10; polymorphic target_id → typed FK columns)
+    reviews.mjs             reviews plan + engine (Step 10; text↔body, rating 1-5, one-per-author)
+    reconcile-social.mjs     follows + reviews reconciliation (Step 10, read-only)
   __tests__/                npm run test:migration
 ```
 
@@ -374,7 +378,73 @@ Prereqs: Step 5 (users), Step 7 (venues), Step 8 (events).
 
 ---
 
-## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9)
+## Step 10 — Follows + Reviews domains (staging read cutover)
+
+`migrate-social.mjs --file <social.json> [--apply]`. The export file is a JSON
+object: `{ "follows": [...], "reviews": [...] }`. Prereqs: Steps 5, 7, 8, 9.
+**No Edge Function** — the direct RLS'd providers are sufficient.
+
+### Follows → `public.follows`
+
+- Base44 `Follow` has an untyped `target_id`; `public.follows` (0009) replaces it
+  with four real FK columns (`venue_id` / `artist_id` / `event_id` /
+  `target_user_id`), a `CHECK` that exactly one is set for the `target_type`, and
+  a `target_id` column `generated always as (coalesce(...)) stored`.
+- `mapFollowRow` picks the typed column from `target_type`. The engine resolves
+  `follower_id` via `listAuthIdIndex` and `target_id` against the migrated set
+  for its type — `venue` / `event` (`loadVenueIds` / `loadEventIds`), `artist`
+  (`loadArtistIds`), `user` (`listAuthIdIndex`). Unresolved follower or target →
+  `skipped(follower-unresolved)` / `skipped(target-unresolved)`, reported, never
+  fabricated.
+- `unique(follower_id, target_type, target_id)` → newest-first, first kept, rest
+  `skipped(duplicate-follow)`.
+- INSERT sets `{ id?, follower_id, target_type, <typed col>, created_at? }` —
+  `target_id` is generated, never written. A follow row is immutable → a re-run
+  is `unchanged`.
+
+### Reviews → `public.reviews`
+
+- `user_id` -> `author_id`, `text` -> `body`; `user_name` is **dropped** (no
+  column — `reviews/supabase.ts` derives it from `profiles.display_name` on read).
+- `rating` must be an **integer 1-5**; anything else (fractional, 0, 6, NaN) is
+  `unmappable: bad-rating` — **never** silently rounded or clamped.
+- `author_id` / `venue_id` resolve against migrated ids; unresolved → skipped +
+  reported.
+- `unique(venue_id, author_id) where deleted_at is null` → newest-first, first
+  kept, rest `skipped(duplicate-review)`.
+- IDs + `created_at` preserved on INSERT; `updated_at` trigger-managed; drift on
+  an existing row reported, never overwritten.
+
+### Reconciliation (`reconcile-social.mjs`, read-only)
+
+- **follows:** `follower_id`, `target_type`, resolved `target_id`, `created_at`
+  (by instant); asserts the correct typed column is set and the others are null.
+- **reviews:** `rating`, `body`, `status`, `venue_id`, `author_id`, `created_at`
+  (by instant). `user_name` is **not** compared (derived).
+- Skipped / unmappable / unresolved rows are reported but do NOT fail
+  reconciliation — a row that WAS created must match exactly.
+
+### Schema gaps carried (no schema change — Step 10 audit)
+
+| Base44 field | Handling |
+| --- | --- |
+| `Review.text` | maps to `reviews.body` (both directions) |
+| `Review.user_name` | no column — derived from `profiles.display_name` on read |
+| `venues/artists.follower_count` | **static snapshot**, not `count(follows)`. Left exactly as-is. Live counts would need a `follows` trigger + backfill = a future, separately-approved change. |
+| Base44 allows duplicate follows / reviews | Supabase `unique(...)` is stricter; migration dedupes; providers are idempotent / return a clean message |
+
+### Follow / Review writes
+
+- `listFollows` / `listReviews` -> direct Supabase reads. `follows_select` /
+  `reviews_select` (`status='active' OR author OR moderator` for reviews) are the
+  gate. Reviews embed `profiles(display_name)`.
+- `createFollow` / `deleteFollows` / `createReview` -> direct RLS'd writes;
+  `follower_id` / `author_id` stamped from the verified session (a client value
+  is ignored). No Edge Function.
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10)
 
 - [ ] Staging migration reconciled clean and a sample of users completed the
       "set your new password" flow and logged in.

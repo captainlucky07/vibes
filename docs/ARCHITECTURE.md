@@ -178,9 +178,10 @@ Live functions: `updateMyProfile`, `deactivateMyAccount`, `createVenue`.
 
 | Migrated to Supabase (staging) | Still on Base44 |
 | --- | --- |
-| `auth`, `profiles`, `venues`, `events`, `artists` (+ `event_artists`) | everything else |
+| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews` | everything else |
 
-Staging build sets `VITE_BACKEND_auth/profiles/venues/events/artists=supabase`.
+Staging build sets
+`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews=supabase`.
 Production sets no flags (all Base44). `event_artists` (owned by the `events`
 seam) follows `VITE_BACKEND_events=supabase`; migrate `artists` first so its
 `artist_id` FK resolves.
@@ -189,8 +190,8 @@ seam) follows `VITE_BACKEND_events=supabase`; migrate `artists` first so its
 a fixed list — re-check before each step):
 
 1. ~~`artists` / `promoter_profiles` / `staff_profiles` + `event_artists`~~ — **done (Step 9)**: `respondEventArtist` + `respondStaffAssociation` Edge Functions.
-2. `follows`, `reviews` — dependencies satisfied, low risk. **Next.**
-3. `posts`, `comments`.
+2. ~~`follows`, `reviews`~~ — **done (Step 10)**: direct RLS'd providers, no Edge Function. `follows` polymorphic `target_id` → typed FK columns; `reviews` `text`↔`body` + `user_name` derived.
+3. `posts`, `comments` — **next.**
 4. `storage` — buckets + RLS + object copy + URL rewrite. Must precede any
    production cutover of a media-bearing domain.
 5. `checkins` + `rewards` — together; a coin-award Edge Function writes the
@@ -225,6 +226,23 @@ migration for these without sign-off):
   - `EventArtist.role` (free text) has no column — the `public.ea_billing` enum
     is used, defaulting to `'support'` (the app only sends `'performer'` and
     never displays it).
+- **Step 10 (follows + reviews) — decisions carried, no schema change made:**
+  - `venues.follower_count` / `artists.follower_count` stay a **static
+    snapshot** (migrated from Base44, not `count(follows)`). Nothing in Base44
+    or the app keeps them live. Making them live = a `follows` insert/delete
+    trigger + backfill = a future, separately-approved schema + behavior
+    change. Not done in Step 10.
+  - `Review.text` → `reviews.body` (field-name mapping) and `Review.user_name`
+    (no column → derived from `profiles.display_name`) are handled entirely in
+    `reviews/supabase.ts`.
+  - Supabase's `unique(follower_id, target_type, target_id)` and
+    `unique(venue_id, author_id)` are **stricter** than Base44 (which allows
+    duplicates). The migration dedupes (newest kept, rest reported); the
+    providers treat a follow unique-violation as idempotent success and a
+    review unique-violation as a clear "already reviewed" message.
+  - `reviews.rating CHECK (1..5)`: a Base44 review with a non-integer or
+    out-of-range rating is `unmappable` (skipped + reported — **never**
+    silently rounded); `createReview` surfaces the DB error.
 
 ---
 
@@ -312,6 +330,7 @@ implementation changed; do not weaken a test to get green.
 | Venues | `npm run test:venues` | local Supabase stack |
 | Events | `npm run test:events` | local Supabase stack |
 | Artists | `npm run test:artists` | local Supabase stack |
+| Social (follows + reviews) | `npm run test:social` | local Supabase stack |
 | Edge Functions | `npm run test:functions` | local stack + Edge Runtime |
 | Migration tooling | `npm run test:migration` | local Supabase stack |
 | DB lint | `npx supabase db lint` | local Supabase stack |

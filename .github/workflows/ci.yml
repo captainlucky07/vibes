@@ -116,6 +116,9 @@ jobs:
       - name: Artists domain suite
         run: npm run test:artists
 
+      - name: Social (follows + reviews) domain suite
+        run: npm run test:social
+
       - name: Edge Function suite
         run: npm run test:functions
 

@@ -15,6 +15,7 @@ scripts/migration/
   migrate-social.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 10: follows + reviews]
   migrate-content.mjs     dry-run / apply / reconcile  → Supabase (staging)  [Step 11: posts + comments + likes]
   migrate-engagement.mjs  dry-run / apply / reconcile  → Supabase (staging)  [Step 12: check-ins (+ reward invariants)]
+  migrate-storage.mjs     dry-run / apply / reconcile  → Supabase (staging)  [Step 13: media URLs → the `media` bucket]
   lib/
     mapping.mjs            PURE Base44→Supabase field mapping (fully unit-tested)
     config.mjs             env + the staging safety gate
@@ -38,6 +39,8 @@ scripts/migration/
     reconcile-content.mjs    posts + comments + likes reconciliation (Step 11, read-only)
     checkins.mjs             check-ins plan + engine (Step 12; facts only, no ledger row; daily-reward dedupe)
     reconcile-engagement.mjs  check-ins reconcile + read-only reward-ledger invariants (Step 12)
+    storage.mjs             media-value classification + download→`media` bucket engine (Step 13)
+    reconcile-storage.mjs    read-only: unmigrated URLs, dangling paths, orphan objects (Step 13)
   __tests__/                npm run test:migration
 ```
 
@@ -580,7 +583,44 @@ MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
 
 ---
 
-## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12)
+## Step 13 — Storage (media) migration (staging only)
+
+`migrate-storage.mjs [--apply] [--table <name>] [--limit N]`. **No export file** —
+the source is the Supabase staging DB itself (Steps 7–12 copied Base44/Wix CDN
+URLs verbatim into `*_path` / `photos[]` / `media_path` / `author_avatar`).
+
+- Downloads every `media.base44.com` / `static.wixstatic.com` URL, uploads the
+  bytes to the **`media`** bucket, rewrites the column to
+  `media/{domain}/{entity_id}/{uuid}.{ext}`.
+- **Never nulls a value.** Already-a-path → skipped (idempotent). External
+  (non-Base44) URL → left as-is + noted. 404 / network error → left as-is +
+  `unreachable`. Soft-deleted row → skipped.
+- `photos[]` migrates element-by-element; a failed element keeps its URL, order
+  is preserved.
+- `MIGRATION_TARGET ∈ {local,staging}` gate — no production path.
+- `reconcile-storage.mjs` (read-only): a Storage path whose object is missing →
+  `dangling` (hard fail); a value still on a Base44 host → `unmigrated` (info,
+  more to do); `--orphans` walks the bucket for unreferenced objects.
+- **Verification documents are NOT touched** — deferred to the verification step
+  (the private bucket + `viewVerificationDoc` function exist as of Step 13).
+
+```bash
+# dry run
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-storage.mjs
+
+# apply
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-storage.mjs --apply
+```
+
+The domain providers translate on read/write (`src/services/storage/supabase.ts`
+`toPublicUrl` / `toStoragePath`), so a legacy CDN URL keeps rendering until it is
+migrated.
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12 / 13)
 
 - [ ] Staging migration reconciled clean and a sample of users completed the
       "set your new password" flow and logged in.

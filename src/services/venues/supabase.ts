@@ -19,6 +19,7 @@
  */
 import { getSupabase } from '../_supabase';
 import type { ListParams } from '../_shared';
+import { toPublicUrl, toPublicUrlList, toStoragePath, toStoragePathList } from '../storage/supabase';
 import { type Venue, VENUE_UPDATE_FIELDS } from './types';
 
 /** Input alias → real column. The app speaks Base44 field names. */
@@ -27,9 +28,13 @@ const COLUMN_ALIAS: Record<string, string> = {
   cover_url: 'cover_path',
 };
 
+/** Media columns whose stored value is a Storage path (Step 13). */
+const MEDIA_PATH_COLS = new Set(['logo_path', 'cover_path']);
+
 /**
  * Row → the shape components already read (Base44 `Venue`):
- *   - `logo_url` / `cover_url` mirror the `_path` columns (URL until storage)
+ *   - `logo_url` / `cover_url` / `photos` are resolved from the `_path` columns
+ *     to public Storage URLs (a legacy Base44 CDN URL passes through unchanged)
  *   - `created_date` mirrors `created_at`
  * `owner_id` is not a column; `listVenues({ where: { owner_id } })` stamps it
  * back from the filter, which is the only place the app reads it.
@@ -39,8 +44,9 @@ function toAppShape(row: Record<string, unknown> | null): Venue {
   return {
     ...r,
     id: String(r.id ?? ''),
-    logo_url: (r.logo_path as string | undefined) ?? (r.logo_url as string | undefined),
-    cover_url: (r.cover_path as string | undefined) ?? (r.cover_url as string | undefined),
+    logo_url: toPublicUrl(r.logo_path) ?? toPublicUrl(r.logo_url),
+    cover_url: toPublicUrl(r.cover_path) ?? toPublicUrl(r.cover_url),
+    photos: toPublicUrlList(r.photos) ?? (r.photos as string[] | undefined),
     created_date: (r.created_at as string | undefined) ?? (r.created_date as string | undefined),
   } as Venue;
 }
@@ -99,7 +105,10 @@ export async function updateVenue(id: string, patch: Partial<Venue>): Promise<Ve
   const mapped: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(patch)) {
     if (!(VENUE_UPDATE_FIELDS as readonly string[]).includes(k)) continue;
-    mapped[COLUMN_ALIAS[k] ?? k] = v;
+    const col = COLUMN_ALIAS[k] ?? k;
+    mapped[col] = col === 'photos'
+      ? toStoragePathList(v)
+      : MEDIA_PATH_COLS.has(col) ? toStoragePath(v) : v;
   }
   if (Object.keys(mapped).length === 0) {
     throw new Error('updateVenue: no permitted fields in the patch');

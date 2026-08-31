@@ -9,6 +9,7 @@
  */
 import { mapEventRow, resolveVenue, eventFieldEq, EVENT_COLUMNS, loadVenueIds } from './events.mjs';
 import { listAuthIdIndex } from './supabase-admin.mjs';
+import { mediaMovedToStorage, mediaArrayMovedToStorage } from './storage.mjs';
 
 const FIELD_GROUPS = {
   title: ['title'],
@@ -41,6 +42,7 @@ export async function reconcileEvents(admin, eventsExport) {
   const { count: totalEvents } = await admin.from('events').select('*', { count: 'exact', head: true });
 
   const mismatches = { title: [], time: [], publication_status: [], featured: [], media: [], ticketing: [], counters: [], other: [], venue: [], promoter: [], created_at: [] };
+  const mediaMigrated = []; // media that Step 13 moved to Storage — reconcile-storage.mjs owns it
   const missingVenue = [];
   const missingEventIds = [];
   const remappedIds = [];
@@ -67,6 +69,15 @@ export async function reconcileEvents(admin, eventsExport) {
 
     for (const [group, cols] of Object.entries(FIELD_GROUPS)) {
       for (const col of cols) {
+        if (group === 'media') {
+          const moved = col === 'photos'
+            ? mediaArrayMovedToStorage(plan.event[col], row[col])
+            : mediaMovedToStorage(plan.event[col], row[col]);
+          if (moved) {
+            mediaMigrated.push({ legacyId: plan.legacyId, supabaseId: row.id, field: col });
+            continue;
+          }
+        }
         if (!eventFieldEq(col, row[col], plan.event[col])) {
           mismatches[group].push({
             legacyId: plan.legacyId, supabaseId: row.id, field: col,
@@ -133,6 +144,7 @@ export async function reconcileEvents(admin, eventsExport) {
       publicationStatusMismatches: mismatches.publication_status,
       featuredMismatches: mismatches.featured,
       mediaMismatches: mismatches.media,
+      mediaMigratedToStorage: mediaMigrated,
       ticketingMismatches: mismatches.ticketing,
       counterMismatches: mismatches.counters,
       otherFieldMismatches: mismatches.other,

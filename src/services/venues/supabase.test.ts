@@ -186,4 +186,31 @@ describe.skipIf(!stackUp)('venues provider against local Supabase', () => {
     __resetSupabaseClient();
     await expect(venues.createVenue({ name: 'X', city: 'Y' })).rejects.toThrow(/unauthorized/i);
   });
+
+  it.skipIf(!SVC)('media: a stored Storage path reads back as a public URL; a Supabase URL writes back as a path', async () => {
+    const a = await newUserWithVenue();
+    const { createClient } = await import('@supabase/supabase-js');
+    const svc = createClient(URL, SVC as string, { auth: { persistSession: false } });
+
+    // migration-style: the column holds a bucket-prefixed Storage path
+    const path = `media/venues/${a.venue.id}/logo-x.png`;
+    await svc.from('venues').update({ logo_path: path, photos: [path] }).eq('id', a.venue.id);
+
+    const got = await venues.getVenue(a.venue.id);
+    expect(got.logo_url).toBe(`${URL}/storage/v1/object/public/${path}`);
+    expect(got.photos?.[0]).toBe(`${URL}/storage/v1/object/public/${path}`);
+
+    // write: a Supabase public URL coming back from an upload is reduced to the path
+    __resetSupabaseClient();
+    await supaAuth.loginWithEmailPassword(a.email, 'password123');
+    const publicUrl = `${URL}/storage/v1/object/public/uploads/${a.id}/new.png`;
+    await venues.updateVenue(a.venue.id, { logo_url: publicUrl });
+    const { data: row } = await svc.from('venues').select('logo_path').eq('id', a.venue.id).single();
+    expect(row!.logo_path).toBe(`uploads/${a.id}/new.png`);
+
+    // a legacy Base44 CDN URL passes straight through on both read and write
+    await venues.updateVenue(a.venue.id, { logo_url: 'https://media.base44.com/images/public/legacy.png' });
+    const legacy = await venues.getVenue(a.venue.id);
+    expect(legacy.logo_url).toBe('https://media.base44.com/images/public/legacy.png');
+  });
 });

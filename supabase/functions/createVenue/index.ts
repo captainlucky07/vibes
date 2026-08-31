@@ -18,13 +18,26 @@ import { json, preflight } from '../_shared/http.ts';
 import { envReady, resolveCaller, serviceClient } from '../_shared/auth.ts';
 
 // Base44 Venue whitelist (descriptive only). `logo_url` / `cover_url` are the
-// app's field names; the columns are `logo_path` / `cover_path`.
+// app's field names; the columns are `logo_path` / `cover_path` (Storage paths).
 const ALLOWED_FIELDS = new Set<string>([
   'name', 'type', 'city', 'address', 'lat', 'lng', 'timezone', 'description',
   'logo_url', 'cover_url', 'photos', 'music_genres', 'hours', 'phone', 'email',
   'social_links',
 ]);
 const COLUMN_ALIAS: Record<string, string> = { logo_url: 'logo_path', cover_url: 'cover_path' };
+const MEDIA_FIELDS = new Set<string>(['logo_url', 'cover_url']);
+
+// A Supabase public object URL → its `bucket/path`; anything else (a legacy
+// Base44 CDN URL, an external URL, an already-bare path) is unchanged. The DB
+// stores the path, never a URL.
+const PUBLIC_MARKER = '/storage/v1/object/public/';
+function toStoragePath(v: unknown): unknown {
+  if (typeof v !== 'string' || !v) return v;
+  const i = v.indexOf(PUBLIC_MARKER);
+  if (i === -1) return v;
+  const rest = v.slice(i + PUBLIC_MARKER.length).split(/[?#]/)[0];
+  try { return decodeURIComponent(rest); } catch { return rest; }
+}
 
 // enum public.venue_type
 const VENUE_TYPES = new Set<string>(['club', 'lounge', 'restaurant', 'bar']);
@@ -49,7 +62,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const venue: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(b)) {
       if (!ALLOWED_FIELDS.has(k)) continue;
-      venue[COLUMN_ALIAS[k] ?? k] = v;
+      if (k === 'photos') {
+        venue.photos = Array.isArray(v) ? v.map(toStoragePath) : v;
+      } else {
+        venue[COLUMN_ALIAS[k] ?? k] = MEDIA_FIELDS.has(k) ? toStoragePath(v) : v;
+      }
     }
 
     const name = typeof venue.name === 'string' ? venue.name.trim() : '';

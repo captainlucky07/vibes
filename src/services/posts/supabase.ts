@@ -25,6 +25,7 @@
  */
 import { getSupabase } from '../_supabase';
 import type { ListParams } from '../_shared';
+import { toPublicUrl, toStoragePath } from '../storage/supabase';
 import {
   type Post, type LikeRef, POST_WRITE_FIELDS,
   TYPE_TO_MEDIA_KIND, MEDIA_KIND_TO_TYPE,
@@ -35,6 +36,9 @@ const COLUMN_ALIAS: Record<string, string> = {
   user_avatar: 'author_avatar',
   media_url: 'media_path',
 };
+
+/** Columns whose stored value is a Storage path (Step 13). */
+const MEDIA_PATH_COLS = new Set(['media_path', 'author_avatar']);
 
 // author_name / author_avatar are real (denormalised) columns; profiles_public
 // is the fallback (`profiles_select` blocks reading another user's profile).
@@ -54,9 +58,9 @@ function toPost(row: Record<string, unknown> | null): Post {
     id: String(r.id ?? ''),
     user_id: (r.author_id as string | undefined) ?? (r.user_id as string | undefined),
     user_name: (r.author_name as string | undefined) ?? author?.display_name ?? (r.user_name as string | undefined),
-    user_avatar: (r.author_avatar as string | undefined) ?? author?.avatar_path ?? (r.user_avatar as string | undefined),
+    user_avatar: toPublicUrl(r.author_avatar) ?? toPublicUrl(author?.avatar_path) ?? toPublicUrl(r.user_avatar),
     type: MEDIA_KIND_TO_TYPE[r.media_kind as string] ?? (r.type as string | undefined),
-    media_url: (r.media_path as string | undefined) ?? (r.media_url as string | undefined),
+    media_url: toPublicUrl(r.media_path) ?? toPublicUrl(r.media_url),
     venue_name: venue?.name ?? (r.venue_name as string | undefined),
     event_name: event?.title ?? (r.event_name as string | undefined),
     created_date: (r.created_at as string | undefined) ?? (r.created_date as string | undefined),
@@ -75,8 +79,11 @@ function whitelist(patch: Record<string, unknown>): Record<string, unknown> {
       out.media_kind = TYPE_TO_MEDIA_KIND[String(v)] ?? 'photo';
       continue;
     }
-    const val = (k === 'venue_id' || k === 'event_id') && (v === '' || v === undefined) ? null : v;
-    out[COLUMN_ALIAS[k] ?? k] = val;
+    const col = COLUMN_ALIAS[k] ?? k;
+    let val: unknown = v;
+    if ((k === 'venue_id' || k === 'event_id') && (v === '' || v === undefined)) val = null;
+    else if (MEDIA_PATH_COLS.has(col)) val = toStoragePath(v);
+    out[col] = val;
   }
   return out;
 }

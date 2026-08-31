@@ -8,6 +8,7 @@
 import { mapVenueRow, resolveOwner, VENUE_COLUMNS } from './venues.mjs';
 import { sameValue } from './profiles.mjs';
 import { listAuthIdIndex } from './supabase-admin.mjs';
+import { mediaMovedToStorage, mediaArrayMovedToStorage } from './storage.mjs';
 
 const FIELD_GROUPS = {
   name: ['name'],
@@ -41,6 +42,7 @@ export async function reconcileVenues(admin, venuesExport) {
   const { count: totalMembers } = await admin.from('business_members').select('*', { count: 'exact', head: true });
 
   const mismatches = { name: [], type: [], location: [], media: [], status: [], counters: [], other: [], ownership: [] };
+  const mediaMigrated = []; // media that Step 13 moved to Storage — reconcile-storage.mjs owns it
   const missingOwner = [];
   const missingVenueIds = [];
   const remappedIds = [];
@@ -74,6 +76,15 @@ export async function reconcileVenues(admin, venuesExport) {
     // field comparison
     for (const [group, cols] of Object.entries(FIELD_GROUPS)) {
       for (const col of cols) {
+        if (group === 'media') {
+          const moved = col === 'photos'
+            ? mediaArrayMovedToStorage(plan.venue[col], row[col])
+            : mediaMovedToStorage(plan.venue[col], row[col]);
+          if (moved) {
+            mediaMigrated.push({ legacyId: plan.legacyId, supabaseId: row.id, field: col });
+            continue;
+          }
+        }
         if (!sameValue(row[col], plan.venue[col])) {
           mismatches[group].push({
             legacyId: plan.legacyId, supabaseId: row.id, field: col,
@@ -124,6 +135,7 @@ export async function reconcileVenues(admin, venuesExport) {
       mismatchedTypes: mismatches.type,
       locationMismatches: mismatches.location,
       mediaMismatches: mismatches.media,
+      mediaMigratedToStorage: mediaMigrated,
       statusMismatches: mismatches.status,
       counterMismatches: mismatches.counters,
       otherFieldMismatches: mismatches.other,

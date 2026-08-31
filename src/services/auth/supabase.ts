@@ -11,6 +11,7 @@
  *   - `handle_new_user` (migration 0004) creates the `profiles` row on sign-up
  */
 import { getSupabase } from '../_supabase';
+import { toPublicUrl } from '../storage/supabase';
 import type {
   CurrentUser, RegisterInput, VerifyOtpInput, ResetPasswordInput,
   AuthChangeHandler, AuthChangeEvent, Unsubscribe, SessionInfo,
@@ -88,9 +89,10 @@ export async function getCurrentUser(): Promise<CurrentUser> {
     role: roles.includes('admin') ? 'admin' : roles.includes('moderator') ? 'moderator' : undefined,
     // primary_role is a UI hint carried on the profile; leave it as stored.
     primary_role: (p.primary_role as string | undefined) ?? 'user',
-    // Components read `user.avatar_url`; the profiles column is `avatar_path`
-    // (a URL until storage migration). Expose it under the name the app uses.
-    avatar_url: (p.avatar_path as string | undefined) ?? (p.avatar_url as string | undefined),
+    // Components read `user.avatar_url`; the profiles column is `avatar_path` (a
+    // Storage path since Step 13). Resolve to a public URL — a legacy Base44 CDN
+    // URL passes through unchanged.
+    avatar_url: toPublicUrl(p.avatar_path) ?? toPublicUrl(p.avatar_url),
   } as CurrentUser;
 }
 

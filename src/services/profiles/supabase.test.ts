@@ -97,12 +97,28 @@ describe.skipIf(!stackUp)('profiles provider against local Supabase', () => {
     const updated = await profiles.updateMyProfile({ display_name: 'New Name', city: 'Durban', avatar_url: 'https://cdn/a.png' });
     expect(updated.display_name).toBe('New Name');
     expect(updated.city).toBe('Durban');
-    expect(updated.avatar_url).toBe('https://cdn/a.png'); // avatar_path mapped back
+    expect(updated.avatar_url).toBe('https://cdn/a.png'); // legacy URL round-trips
 
     const { createClient } = await import('@supabase/supabase-js');
     const svc = createClient(URL, SVC as string, { auth: { persistSession: false } });
     const { data } = await svc.from('profiles').select('display_name, city, avatar_path').eq('id', a.id).single();
     expect(data).toMatchObject({ display_name: 'New Name', city: 'Durban', avatar_path: 'https://cdn/a.png' });
+  });
+
+  it.skipIf(!SVC)('media: a stored avatar_path reads back as a public URL; a Supabase URL writes back as a path', async () => {
+    const a = await newUser();
+    const { createClient } = await import('@supabase/supabase-js');
+    const svc = createClient(URL, SVC as string, { auth: { persistSession: false } });
+
+    // migration-style stored path
+    await svc.from('profiles').update({ avatar_path: `media/avatars/${a.id}/av.png` }).eq('id', a.id);
+    const me = await profiles.listUsers({ limit: 1 });
+    expect(me[0].avatar_url).toBe(`${URL}/storage/v1/object/public/media/avatars/${a.id}/av.png`);
+
+    // write: the Edge Function reduces a Supabase public URL to the path
+    await profiles.updateMyProfile({ avatar_url: `${URL}/storage/v1/object/public/uploads/${a.id}/new.png` });
+    const { data } = await svc.from('profiles').select('avatar_path').eq('id', a.id).single();
+    expect(data!.avatar_path).toBe(`uploads/${a.id}/new.png`);
   });
 
   it.skipIf(!SVC)('updateMyProfile — protected fields never reach the write path', async () => {

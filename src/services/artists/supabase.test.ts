@@ -157,14 +157,14 @@ describe.skipIf(!canRun)('artists provider — Artist against local Supabase', (
 });
 
 describe.skipIf(!canRun)('artists provider — PromoterProfile + StaffProfile', () => {
-  it('promoter CRUD; photo_url is silently not persisted (schema gap)', async () => {
+  it('promoter CRUD; photo_url now persists to promoter_profiles.photo_path (Step 13)', async () => {
     await freshUser();
     const p = await artists.createPromoterProfile({
       organization_name: `Neon ${rid()}`, city: 'JHB', contact_email: 'x@y.z',
-      photo_url: 'https://cdn/x', // no column
+      photo_url: 'https://media.base44.com/images/public/p.png', // column added in 0018
     } as Record<string, unknown>);
     expect(p.organization_name).toMatch(/^Neon /);
-    expect(p.photo_url).toBeUndefined();
+    expect(p.photo_url).toBe('https://media.base44.com/images/public/p.png'); // legacy URL round-trips
     const up = await artists.updatePromoterProfile(p.id, { bio: 'promotions' });
     expect(up.bio).toBe('promotions');
   });
@@ -194,6 +194,25 @@ describe.skipIf(!canRun)('artists provider — PromoterProfile + StaffProfile', 
     await expect(artists.updateStaffProfile(s.id, { association_status: 'approved' }))
       .rejects.toThrow(/set by the venue/i);
     void owner;
+  });
+
+  it.skipIf(!SVC)('media: photo_path / cover_path read back as public URLs; a Supabase URL writes back as a path', async () => {
+    const u = await freshUser();
+    const a = await artists.createArtist({ stage_name: `Px ${rid()}` });
+    const { createClient } = await import('@supabase/supabase-js');
+    const svc = createClient(URL, SVC as string, { auth: { persistSession: false } });
+
+    const path = `media/artists/${a.id}/photo.png`;
+    await svc.from('artists').update({ photo_path: path, cover_path: 'https://media.base44.com/legacy.png' }).eq('id', a.id);
+    const got = await artists.getArtist(a.id);
+    expect(got.photo_url).toBe(`${URL}/storage/v1/object/public/${path}`);
+    expect(got.cover_url).toBe('https://media.base44.com/legacy.png'); // legacy URL untouched
+
+    __resetSupabaseClient();
+    await supaAuth.loginWithEmailPassword(u.email, 'password123');
+    await artists.updateArtist(a.id, { photo_url: `${URL}/storage/v1/object/public/uploads/${u.id}/x.png` });
+    const { data: row } = await svc.from('artists').select('photo_path').eq('id', a.id).single();
+    expect(row!.photo_path).toBe(`uploads/${u.id}/x.png`);
   });
 });
 

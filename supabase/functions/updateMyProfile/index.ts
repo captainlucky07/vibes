@@ -41,8 +41,21 @@ const ALLOWED_PRIMARY_ROLE = new Set<string>([
 ]);
 
 // The app / Base44 contract field is `avatar_url`; the Supabase column is
-// `avatar_path` (a URL until the storage migration). Translate on write only.
+// `avatar_path` (a Storage path since Step 13). Translate on write only.
 const COLUMN_ALIAS: Record<string, string> = { avatar_url: 'avatar_path' };
+const MEDIA_FIELDS = new Set<string>(['avatar_url']);
+
+// A Supabase public object URL → its `bucket/path`; anything else (a legacy
+// Base44 CDN URL, an external URL, an already-bare path) is returned unchanged.
+// The DB stores the path, never a URL.
+const PUBLIC_MARKER = '/storage/v1/object/public/';
+function toStoragePath(v: unknown): unknown {
+  if (typeof v !== 'string' || !v) return v;
+  const i = v.indexOf(PUBLIC_MARKER);
+  if (i === -1) return v;
+  const rest = v.slice(i + PUBLIC_MARKER.length).split(/[?#]/)[0];
+  try { return decodeURIComponent(rest); } catch { return rest; }
+}
 
 Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === 'OPTIONS') return preflight();
@@ -64,7 +77,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
       if (!ALLOWED_FIELDS.has(k)) continue;
       if (k === 'primary_role' && !ALLOWED_PRIMARY_ROLE.has(v as string)) continue;
-      patch[COLUMN_ALIAS[k] ?? k] = v;
+      patch[COLUMN_ALIAS[k] ?? k] = MEDIA_FIELDS.has(k) ? toStoragePath(v) : v;
     }
 
     if (Object.keys(patch).length === 0) {

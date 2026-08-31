@@ -33,6 +33,7 @@
  */
 import { getSupabase } from '../_supabase';
 import type { ListParams } from '../_shared';
+import { toPublicUrl, toPublicUrlList, toStoragePath, toStoragePathList } from '../storage/supabase';
 import type * as Base44 from './base44';
 import {
   type EventRecord, type EventArtistLink, type CommunityEventRecord,
@@ -184,7 +185,8 @@ function toAppShape(row: Record<string, unknown> | null): EventRecord {
     id: String(r.id ?? ''),
     start_time: iso(r.start_at) ?? iso(r.start_time),
     end_time: iso(r.end_at) ?? iso(r.end_time),
-    flyer_url: (r.flyer_path as string | undefined) ?? (r.flyer_url as string | undefined),
+    flyer_url: toPublicUrl(r.flyer_path) ?? toPublicUrl(r.flyer_url),
+    photos: toPublicUrlList(r.photos) ?? (r.photos as string[] | undefined),
     created_date: iso(r.created_at) ?? iso(r.created_date),
     venue_name: venue?.name ?? (r.venue_name as string | undefined),
   };
@@ -196,7 +198,10 @@ function whitelist(patch: Partial<EventRecord>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(patch)) {
     if (!(EVENT_WRITE_FIELDS as readonly string[]).includes(k)) continue;
-    out[ALIAS[k] ?? k] = v;
+    const col = ALIAS[k] ?? k;
+    out[col] = col === 'photos'
+      ? toStoragePathList(v)
+      : col === 'flyer_path' ? toStoragePath(v) : v;
   }
   return out;
 }

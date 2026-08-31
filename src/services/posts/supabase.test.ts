@@ -37,12 +37,15 @@ describe('posts provider — contract, security, no direct-import leak', () => {
     expect(src).not.toMatch(/args\.userId\b(?!;? *\/\/)/); // args.userId is never used as the value
   });
 
-  it('media_url is preserved verbatim (no storage rewrite in Step 11)', async () => {
+  it('media_url ↔ media_path, and the provider never touches storage directly', async () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const src = readFileSync(join(process.cwd(), 'src/services/posts/supabase.ts'), 'utf8');
-    expect(src).toMatch(/media_url:\s*'media_path'/); // alias only
-    expect(src).not.toMatch(/storage\.from|createSignedUrl|getPublicUrl/);
+    expect(src).toMatch(/media_url:\s*'media_path'/); // alias
+    // path⇄URL translation is delegated to the storage provider; posts never
+    // calls the storage HTTP surface itself
+    expect(src).toMatch(/from '\.\.\/storage\/supabase'/);
+    expect(src).not.toMatch(/\.storage\.from|createSignedUrl/);
   });
 
   it('no component / page imports the posts Supabase module or a raw supabase client', async () => {
@@ -160,6 +163,24 @@ describe.skipIf(!canRun)('posts provider against local Supabase', () => {
     await supaAuth.loginWithEmailPassword(mod.email, 'password123');
     const up = await posts.updatePost(p.id, { status: 'removed' });
     expect(up.status).toBe('removed');
+  });
+
+  it.skipIf(!SVC)('media: media_path / author_avatar read back as public URLs; a Supabase URL writes back as a path', async () => {
+    const me = await freshUser();
+    const p = await posts.createPost({ caption: `mm ${rid()}`, type: 'photo' });
+    const { createClient } = await import('@supabase/supabase-js');
+    const svc = createClient(URL, SVC as string, { auth: { persistSession: false } });
+
+    const path = `media/posts/${me.id}/x.png`;
+    await svc.from('posts').update({ media_path: path, author_avatar: 'https://media.base44.com/a.png' }).eq('id', p.id);
+    const [got] = await posts.listPosts({ where: { user_id: me.id }, limit: 10 });
+    expect(got.media_url).toBe(`${URL}/storage/v1/object/public/${path}`);
+    expect(got.user_avatar).toBe('https://media.base44.com/a.png'); // legacy URL untouched
+
+    const up = await posts.updatePost(p.id, { media_url: `${URL}/storage/v1/object/public/uploads/${me.id}/n.png` });
+    void up;
+    const { data: row } = await svc.from('posts').select('media_path').eq('id', p.id).single();
+    expect(row!.media_path).toBe(`uploads/${me.id}/n.png`);
   });
 
   it('likes — createLike stamps user_id, is idempotent; deleteLikes scoped to the session', async () => {

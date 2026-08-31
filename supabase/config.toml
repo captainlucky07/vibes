@@ -439,6 +439,14 @@ verify_jwt = false
 [functions.awardCheckInCoins]
 verify_jwt = false
 
+# Phase 1 Step 13 — admin-only signed-URL broker for a private verification
+# document. The `verification` Storage bucket is private and a non-admin must
+# never get a URL to another user's identity document; this function verifies
+# the caller is a platform admin, then mints a short-lived signed URL as the
+# service role.
+[functions.viewVerificationDoc]
+verify_jwt = false
+
 [analytics]
 enabled = true
 port = 54327

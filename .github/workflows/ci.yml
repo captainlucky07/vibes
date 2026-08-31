@@ -128,6 +128,9 @@ jobs:
       - name: Rewards domain suite
         run: npm run test:rewards
 
+      - name: Storage domain suite
+        run: npm run test:storage
+
       - name: Edge Function suite
         run: npm run test:functions
 

@@ -187,4 +187,24 @@ describe.skipIf(!canRun)('events provider against local Supabase', () => {
     const up = await events.updateEvent(ev.id, { featured: true });
     expect(up.featured).toBe(true);
   });
+
+  it.skipIf(!SVC)('media: flyer_path / photos read back as public URLs; a Supabase URL writes back as a path', async () => {
+    const o = await ownerWithVenue();
+    const ev = await events.createEvent({ title: `M ${rid()}`, venue_id: o.venueId, start_time: inHours(24) });
+    const { createClient } = await import('@supabase/supabase-js');
+    const svc = createClient(URL, SVC as string, { auth: { persistSession: false } });
+
+    const path = `media/events/${ev.id}/flyer.png`;
+    await svc.from('events').update({ flyer_path: path, photos: [path, 'https://media.base44.com/x.png'] }).eq('id', ev.id);
+    const got = await events.getEvent(ev.id);
+    expect(got.flyer_url).toBe(`${URL}/storage/v1/object/public/${path}`);
+    expect(got.photos?.[0]).toBe(`${URL}/storage/v1/object/public/${path}`);
+    expect(got.photos?.[1]).toBe('https://media.base44.com/x.png'); // legacy URL untouched
+
+    __resetSupabaseClient();
+    await supaAuth.loginWithEmailPassword(o.email, 'password123');
+    await events.updateEvent(ev.id, { flyer_url: `${URL}/storage/v1/object/public/uploads/${o.id}/f.png` });
+    const { data: row } = await svc.from('events').select('flyer_path').eq('id', ev.id).single();
+    expect(row!.flyer_path).toBe(`uploads/${o.id}/f.png`);
+  });
 });

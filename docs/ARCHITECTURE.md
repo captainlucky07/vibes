@@ -124,6 +124,7 @@ identical files via `supabase db push`.
 | 0015 | guard triggers: protected-column + append-only enforcement |
 | 0016 | grants for `anon` / `authenticated` / `service_role` |
 | 0017 | `enable row level security` + all policies |
+| 0018 | Storage: `uploads` / `media` / `verification` buckets + `storage.objects` policies; `promoter_profiles.photo_path` (additive) |
 
 Edge Functions (`supabase/functions/`): `_shared/auth.ts` + `_shared/http.ts`,
 then one folder per function. Pattern:
@@ -137,7 +138,8 @@ then one folder per function. Pattern:
   `_shared/http.ts`.
 
 Live functions: `updateMyProfile`, `deactivateMyAccount`, `createVenue`,
-`respondEventArtist`, `respondStaffAssociation`, `awardCheckInCoins`.
+`respondEventArtist`, `respondStaffAssociation`, `awardCheckInCoins`,
+`viewVerificationDoc`.
 
 `awardCheckInCoins` (Step 12) is the coin-award path: it verifies the caller,
 validates the venue (and that any event belongs to it), then — as the service
@@ -147,6 +149,38 @@ or a second same-day visit records a `coins_awarded = 0` check-in instead of a
 second reward. It recomputes `profiles.coin_balance` from `sum(reward_ledger.delta)`
 afterwards; the ledger is the source of truth, the balance is its mirror. On a
 ledger-write failure it compensates by zeroing the check-in it just wrote.
+
+`viewVerificationDoc` (Step 13) is the admin-only signed-URL broker: it verifies
+the caller is a platform admin (verified token + `user_roles`), then mints a
+300-second signed URL for a private `verification` bucket object as the service
+role. It never returns the service-role key or the object bytes.
+
+### Storage (Step 13)
+
+Three buckets (migration 0018). The DB stores object **paths**, never URLs; the
+domain providers translate on read (`toPublicUrl`) and write (`toStoragePath`),
+so components are unchanged and a legacy `media.base44.com` URL passes straight
+through.
+
+| Bucket | Visibility | Written by | Path |
+| --- | --- | --- | --- |
+| `uploads` | public | any signed-in user, **only** under their own `{uid}/` folder (RLS) | `uploads/{uid}/{uuid}.{ext}` |
+| `media` | public | the storage migration only (service role — **no** client write policy, like `check_ins`) | `media/{domain}/{entity_id}/{uuid}.{ext}` |
+| `verification` | **private** | any signed-in user under their own `{uid}/` folder; read = owner or admin; real access is a signed URL from `viewVerificationDoc` | `verification/{uid}/{uuid}.{ext}` |
+
+`src/services/storage/supabase.ts` is the single translation boundary and the
+only place `.storage.from(...)` is called. `uploadFile()` targets `uploads`;
+`uploadPrivateFile()` targets `verification`. `storage.objects` RLS keys writes
+to the uploader's uid folder (`(storage.foldername(name))[1] = auth.uid()::text`)
++ a `storage_path_is_safe()` check (no `..`, not absolute, safe charset); the
+storage HTTP API layers MIME + 25/50 MiB size limits on top.
+
+Per-entity buckets from the Step 13 audit were folded into one `uploads` bucket:
+client uploads happen **before** the owning row exists (a new venue's logo, a
+verification doc), so an `{entity_id}/` path is impossible without changing the
+call sites — a uid-keyed folder is enforceable and IDOR-proof (a user can only
+write their own folder; attaching that object to an entity is separately gated by
+the entity table's own RLS).
 
 ---
 
@@ -188,15 +222,17 @@ ledger-write failure it compensates by zeroing the check-in it just wrote.
 
 | Migrated to Supabase (staging) | Still on Base44 |
 | --- | --- |
-| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards` | everything else |
+| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards`, `storage` | everything else |
 
 Staging build sets
-`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards=supabase`.
+`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards/storage=supabase`.
 Production sets no flags (all Base44). `event_artists` follows
 `VITE_BACKEND_events`; **`likes` follow `VITE_BACKEND_posts`** (`createLike` /
 `deleteLikes` are part of the `posts` contract, not a separate `services/likes`).
 `checkins` and `rewards` are separate flags but move together — a check-in writes
-a reward and the coin balance is a `rewards`-domain read.
+a reward and the coin balance is a `rewards`-domain read. `storage` can move on
+its own (the domain providers translate paths regardless of the `storage` flag —
+they only need the media to actually be in Storage, which the migration does).
 
 **Dependency-aware order** (derived from foreign keys + the Base44 functions, not
 a fixed list — re-check before each step):
@@ -204,15 +240,22 @@ a fixed list — re-check before each step):
 1. ~~`artists` / `promoter_profiles` / `staff_profiles` + `event_artists`~~ — **done (Step 9)**: `respondEventArtist` + `respondStaffAssociation` Edge Functions.
 2. ~~`follows`, `reviews`~~ — **done (Step 10)**: direct RLS'd providers, no Edge Function. `follows` polymorphic `target_id` → typed FK columns; `reviews` `text`↔`body` + `user_name` derived.
 3. ~~`posts`, `comments`~~ (+ `likes`) — **done (Step 11)**: direct RLS'd, no Edge Function. `type`↔`media_kind` (checkin↔none), `media_url`↔`media_path` (Base44 CDN URLs kept), `venue_name`/`event_name` + comment `user_name`/`user_avatar` derived via embeds. Media stays on the Base44 CDN — storage is its own step.
-4. `storage` — buckets + RLS + object copy + URL rewrite. Must precede any
-   production cutover of a media-bearing domain.
+4. ~~`storage`~~ — **done (Step 13)**: `uploads` / `media` / `verification`
+   buckets + `storage.objects` RLS (0018). Provider is the single path⇄URL
+   translation boundary; `migrate-storage.mjs` downloads Base44/Wix CDN URLs and
+   rehomes them to `media/{domain}/{id}/…`. `viewVerificationDoc` Edge Function
+   built + tested; verification-document **object copy** deferred to the
+   verification step. Legacy CDN URLs still render (pass-through).
 5. ~~`checkins` + `rewards`~~ — **done (Step 12)**: `awardCheckInCoins` Edge
    Function writes the check-in + append-only ledger row as the service role;
    `rewards` provider is read-only (ledger + synthesised labels). Check-in
    history is migrated as facts; opening balances are NOT re-migrated (Step 5).
 6. `businesses` (reconcile against the businesses already synthesised by
    `createVenue`), then `subscriptions`, `promotions`, `bookings`.
-7. `verification` — needs its subject domains + storage.
+7. `verification` — needs its subject domains; the `verification` bucket + the
+   `viewVerificationDoc` function already exist (Step 13). This step wires
+   `listVerificationDocuments` / `createVerificationDocument` and copies the
+   Base44 private objects (each needs a Base44 `CreateFileSignedUrl` to fetch).
 8. `tonight` — last; ideally becomes a server-side ranked-rails RPC.
 9. admin surfaces — re-verify each flow after its domain moves.
 
@@ -226,9 +269,10 @@ migration for these without sign-off):
   `promotion_products` exist. Decide: fold into `campaigns`, add a table, or
   retire the surface.
 - **Step 9 (artists) — decisions carried, no schema change made:**
-  - `PromoterProfile.photo_url` has no `public.promoter_profiles` column. The
-    PromoterDashboard photo uploader will not persist under Supabase. Decide: add
-    `promoter_profiles.photo_path`.
+  - ~~`PromoterProfile.photo_url` has no `public.promoter_profiles` column.~~
+    **Resolved (Step 13):** `promoter_profiles.photo_path` added (migration 0018,
+    additive); `artists/supabase.ts` now persists + resolves it. The Step-9
+    migration tooling still does not backfill it (no promoter photo data).
   - Staff-association approval also sets `verification_status='verified'` (the
     Base44 coupling, **preserved** — `AdminVerifications.jsx` has no separate
     staff-identity-verification action). Decouple as a follow-up (a small UI
@@ -313,6 +357,32 @@ migration for these without sign-off):
   - **`CHECK_IN_REWARD = 10`** in the Edge Function (Base44 uses the same value).
     No GPS / QR / time-window validation yet — `verified: false`,
     `method: 'manual'` — identical to Base44's current behaviour ("Phase 7").
+- **Step 13 (storage) — decisions carried:**
+  - **DB stores paths, not URLs.** The domain providers are the single
+    translation boundary (`toPublicUrl` on read, `toStoragePath` on write). A
+    `http(s)://` value (legacy Base44 CDN / external) passes through untouched —
+    migration is incremental and existing media keeps rendering.
+  - **Additive schema:** `promoter_profiles.photo_path` (migration 0018). No
+    other schema change; `venues.videos` was NOT added (the venues migration
+    never referenced it — the `BizVenue` video uploader remains a Step-7 no-op).
+  - **Bucket layout deviates from the audit's per-entity design:** one `uploads`
+    bucket (client, uid-keyed), one `media` bucket (migration output,
+    service-role-write-only), one private `verification` bucket. Client uploads
+    happen before the owning row exists, and call sites can't change, so an
+    `{entity_id}/` path was not possible; uid-keying is enforceable + IDOR-proof.
+  - **No image transformation** (Supabase Pro only) — public media renders as a
+    plain `<img>` via the existing `<Image>` fallback. Not a blocker.
+  - **`<Image>` (`image-helpers.js`) Wix/Base44 transform hosts are unchanged** —
+    a Supabase public URL simply doesn't match and falls back to `<img>`.
+  - **Verification documents:** the private bucket + `viewVerificationDoc` Edge
+    Function are built and tested; `verification/supabase.ts` wires only
+    `viewVerificationDoc`. `listVerificationDocuments` / `createVerificationDocument`
+    and the **object copy** are deferred to the verification-domain step (they
+    need the `verification_requests` model + a Base44 signed URL per file).
+  - **Reconcile drift:** `reconcile-venues.mjs` / `reconcile-events.mjs` learned
+    `mediaMovedToStorage` — a media column that Step 13 rewrote from a CDN URL to
+    a Storage path is not a source↔target mismatch; `reconcile-storage.mjs` owns
+    verifying those.
 
 ---
 
@@ -404,6 +474,7 @@ implementation changed; do not weaken a test to get green.
 | Content (posts + comments + likes) | `npm run test:content` | local Supabase stack |
 | Check-ins | `npm run test:checkins` | local stack + Edge Runtime |
 | Rewards | `npm run test:rewards` | local Supabase stack |
+| Storage | `npm run test:storage` | local stack (storage service) |
 | Edge Functions | `npm run test:functions` | local stack + Edge Runtime |
 | Migration tooling | `npm run test:migration` | local Supabase stack |
 | DB lint | `npx supabase db lint` | local Supabase stack |

@@ -20,6 +20,7 @@
  */
 import { getSupabase } from '../_supabase';
 import type { ListParams } from '../_shared';
+import { toPublicUrl } from '../storage/supabase';
 import {
   type Profile, type UserStatus,
   SELF_EDITABLE_FIELDS, ALLOWED_PRIMARY_ROLE,
@@ -29,7 +30,8 @@ const ALLOWED_STATUS = new Set(['active', 'suspended', 'banned', 'deactivated'])
 
 /**
  * Row → the shape the app already reads:
- *   - `avatar_url` mirrors the `avatar_path` column (Step 5 compat, until storage)
+ *   - `avatar_url` is resolved from the `avatar_path` column to a public Storage
+ *     URL (a legacy Base44 CDN URL passes through unchanged)
  *   - `created_date` mirrors `created_at` (Base44 emits `created_date`)
  *   - `role` / `roles` come from an embedded `user_roles(role)` when present —
  *     `profiles` has no role column (platform authority lives only in user_roles)
@@ -41,7 +43,7 @@ function toAppShape(row: Record<string, unknown> | null): Profile {
   const out: Record<string, unknown> = {
     ...r,
     id: String(r.id ?? ''),
-    avatar_url: (r.avatar_path as string | undefined) ?? (r.avatar_url as string | undefined),
+    avatar_url: toPublicUrl(r.avatar_path) ?? toPublicUrl(r.avatar_url),
     created_date: (r.created_at as string | undefined) ?? (r.created_date as string | undefined),
   };
   if (roleRows.length || r.user_roles) {

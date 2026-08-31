@@ -31,11 +31,20 @@
  */
 import { getSupabase } from '../_supabase';
 import type { ListParams } from '../_shared';
+import { toPublicUrl, toStoragePath } from '../storage/supabase';
 import {
   type Artist, type PromoterProfile, type StaffProfile,
   type RespondStaffAssociationAction,
   ARTIST_WRITE_FIELDS, PROMOTER_WRITE_FIELDS, STAFF_WRITE_FIELDS,
 } from './types';
+
+// `promoter_profiles.photo_path` exists as of migration 0018 (Step 9 gap #3);
+// the shared PROMOTER_WRITE_FIELDS list predates it, so the provider adds
+// `photo_url` here rather than editing the cross-module type file.
+const PROMOTER_WRITE = [...PROMOTER_WRITE_FIELDS, 'photo_url'] as const;
+
+/** Media columns whose stored value is a Storage path (Step 13). */
+const MEDIA_PATH_COLS = new Set(['photo_path', 'cover_path']);
 
 /* -------------------------------------------------------------------------- */
 /*  helpers                                                                    */
@@ -81,7 +90,9 @@ function whitelist(
     if (!allowed.includes(k)) continue;
     if (forCreate && CREATE_DROP.has(k)) continue;
     const col = COLUMN_ALIAS[k] ?? k;
-    out[col] = col === 'venue_id' ? uuidOrNull(v) : v;
+    out[col] = col === 'venue_id'
+      ? uuidOrNull(v)
+      : MEDIA_PATH_COLS.has(col) ? toStoragePath(v) : v;
   }
   return out;
 }
@@ -120,8 +131,8 @@ function toArtist(row: Record<string, unknown> | null): Artist {
   return {
     ...r,
     id: String(r.id ?? ''),
-    photo_url: (r.photo_path as string | undefined) ?? (r.photo_url as string | undefined),
-    cover_url: (r.cover_path as string | undefined) ?? (r.cover_url as string | undefined),
+    photo_url: toPublicUrl(r.photo_path) ?? toPublicUrl(r.photo_url),
+    cover_url: toPublicUrl(r.cover_path) ?? toPublicUrl(r.cover_url),
     verified: isVerified(r),
     created_date: (r.created_at as string | undefined) ?? (r.created_date as string | undefined),
   } as Artist;
@@ -132,6 +143,7 @@ function toPromoter(row: Record<string, unknown> | null): PromoterProfile {
   return {
     ...r,
     id: String(r.id ?? ''),
+    photo_url: toPublicUrl(r.photo_path) ?? toPublicUrl(r.photo_url),
     verified: isVerified(r),
     created_date: (r.created_at as string | undefined) ?? (r.created_date as string | undefined),
   } as PromoterProfile;
@@ -143,7 +155,7 @@ function toStaff(row: Record<string, unknown> | null): StaffProfile {
   const out: Record<string, unknown> = {
     ...r,
     id: String(r.id ?? ''),
-    photo_url: (r.photo_path as string | undefined) ?? (r.photo_url as string | undefined),
+    photo_url: toPublicUrl(r.photo_path) ?? toPublicUrl(r.photo_url),
     verified: isVerified(r),
     venue_name: venue?.name ?? (r.venue_name as string | undefined),
     created_date: (r.created_at as string | undefined) ?? (r.created_date as string | undefined),
@@ -209,7 +221,7 @@ export async function listPromoterProfiles(params: ListParams = {}): Promise<Pro
 }
 
 export async function createPromoterProfile(data: Partial<PromoterProfile>): Promise<PromoterProfile> {
-  const row = whitelist(data as Record<string, unknown>, PROMOTER_WRITE_FIELDS, true);
+  const row = whitelist(data as Record<string, unknown>, PROMOTER_WRITE, true);
   row.user_id = await sessionUserId();
   const { data: created, error } = await getSupabase()
     .from('promoter_profiles').insert(row).select('*').single();
@@ -220,7 +232,7 @@ export async function createPromoterProfile(data: Partial<PromoterProfile>): Pro
 export async function updatePromoterProfile(
   id: string, patch: Partial<PromoterProfile>,
 ): Promise<PromoterProfile> {
-  const row = whitelist(patch as Record<string, unknown>, PROMOTER_WRITE_FIELDS);
+  const row = whitelist(patch as Record<string, unknown>, PROMOTER_WRITE);
   if (Object.keys(row).length === 0) {
     throw new Error('updatePromoterProfile: no permitted fields in the patch');
   }

@@ -109,14 +109,17 @@ describe.skipIf(!canRun)('Phase 1 Step 9 — artists migration (local stack)', (
     expect(data.map((x) => x.stage_name)).toEqual(['Newer']);
   });
 
-  it('promoter: creates; the photo_url gap is noted, not fatal', async () => {
+  it('promoter: creates; the Step-9 migration still does not populate photo_path', async () => {
+    // `promoter_profiles.photo_path` exists as of migration 0018 (Step 13), but
+    // the Step-9 promoter migration tooling does not write it — it still emits
+    // the "photo_url dropped" note and leaves the column null.
     const userId = await seedUser();
     const src = { id: crypto.randomUUID(), user_id: userId, organization_name: `Neon ${rid()}`, photo_url: 'https://cdn/x' };
     const r = await migratePromoterOne(admin, mapPromoterRow(src), { apply: true, authIdIndex: await authIndex(), seenUsers: new Set() });
     expect(r.action).toBe('created');
     expect(r.notes.join(' ')).toMatch(/photo_url dropped/);
     const { data: p } = await admin.from('promoter_profiles').select('*').eq('id', r.rowId).single();
-    expect(p).not.toHaveProperty('photo_path');
+    expect(p.photo_path ?? null).toBeNull();
   });
 
   it('staff: resolves venue_id; an unresolved venue → null + association downgraded', async () => {

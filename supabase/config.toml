@@ -447,6 +447,14 @@ verify_jwt = false
 [functions.viewVerificationDoc]
 verify_jwt = false
 
+# Phase 1 Step 14B — start a business application. `public.businesses` has no
+# client INSERT policy and `business_applications.business_id` is NOT NULL, so
+# this function (verified caller, service role) bootstraps businesses + the
+# `business_owner` membership + the application atomically. Preserves a
+# caller-supplied Base44 application UUID.
+[functions.createBusinessApplication]
+verify_jwt = false
+
 [analytics]
 enabled = true
 port = 54327

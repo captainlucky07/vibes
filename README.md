@@ -53,6 +53,7 @@ Run it locally before finishing a change:
 | `npm run test:checkins` | yes (Edge Runtime) |
 | `npm run test:rewards` | yes |
 | `npm run test:storage` | yes (storage service) |
+| `npm run test:businesses` | yes (Edge Runtime) |
 | `npm run test:functions` | yes (Edge Runtime) |
 | `npm run test:migration` | yes |
 | `npx supabase db lint` | yes |

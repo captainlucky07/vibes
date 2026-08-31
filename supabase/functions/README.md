@@ -12,6 +12,7 @@ these run server-side and are the **only** place the service-role key is used.
 | `respondStaffAssociation` | 9 | `functions/respondStaffAssociation.js` | a venue owner approves / rejects a staff → venue association |
 | `awardCheckInCoins` | 12 | `functions/awardCheckInCoins.js` | validates + records a check-in and the atomic coin award |
 | `viewVerificationDoc` | 13 | `functions/viewVerificationDoc.js` | admin-only: exchange a document id for a 300 s signed URL into the private `verification` bucket |
+| `createBusinessApplication` | 14B | `BusinessApplication.create` + business bootstrap | a user starts a business application; the function authenticates the caller, get-or-creates their business + `business_owner` membership, preserves a caller-supplied Base44 UUID, and returns one open application per business |
 
 `_shared/` — `http.ts` (CORS + JSON helpers), `auth.ts` (`resolveCaller` +
 `serviceClient`).
@@ -22,9 +23,12 @@ these run server-side and are the **only** place the service-role key is used.
 and `guard_profiles` (0015) blocks `status` / `coin_balance` / `is_verified` for
 non-privileged writers — a normal client cannot self-write its profile.
 `public.businesses` has NO client INSERT policy and `venues.business_id` is NOT
-NULL — a client cannot bootstrap the business a venue needs. These functions are
-the sanctioned server-side write path for exactly those gaps, the same role the
-Base44 functions play. **No RLS policy or trigger was changed for Step 6b or 7.**
+NULL — a client cannot bootstrap the business a venue needs, and
+`business_applications` INSERT is `business_member_of(...)`-gated so a client
+cannot start an application for a business it does not yet belong to. These
+functions are the sanctioned server-side write path for exactly those gaps, the
+same role the Base44 functions play. **No RLS policy or trigger was changed for
+Step 6b, 7, or 14B.**
 
 ## Security model
 
@@ -49,6 +53,14 @@ Base44 functions play. **No RLS policy or trigger was changed for Step 6b or 7.*
   `owner_id` / `id` are never accepted. It gets-or-creates ONE business per
   caller (the caller becomes a `business_owner` member) and inserts the venue
   under it.
+- `createBusinessApplication` identifies the caller from the bearer token only —
+  `owner_id` / `owner_email` / `owner_name` / `reviewer_id` in the body are
+  ignored. It get-or-creates the caller's business + `business_owner` membership
+  (sharing `_shared/business.ts` with `createVenue`), then returns the business's
+  single open application, creating one only if none exists. A caller-supplied
+  `id` is honoured only when it is a valid v4 UUID (Base44-id preservation);
+  `status` is validated against the `app_status` enum; `liquor_license` is the
+  only other accepted field. `logo_url` is host-stripped to a Storage path.
 - The service-role key comes from the platform-injected `SUPABASE_SERVICE_ROLE_KEY`
   env var and never leaves the function.
 
@@ -64,6 +76,7 @@ Base44 functions play. **No RLS policy or trigger was changed for Step 6b or 7.*
 supabase functions deploy \
   updateMyProfile deactivateMyAccount createVenue \
   respondEventArtist respondStaffAssociation awardCheckInCoins viewVerificationDoc \
+  createBusinessApplication \
   --project-ref <staging-ref>
 ```
 

@@ -24,6 +24,7 @@
     "test:checkins": "vitest run --config vitest.checkins.config.ts",
     "test:rewards": "vitest run --config vitest.rewards.config.ts",
     "test:storage": "vitest run --config vitest.storage.config.ts",
+    "test:businesses": "vitest run --config vitest.businesses.config.ts",
     "test:functions": "vitest run --config vitest.functions.config.ts",
     "test:migration": "vitest run --config vitest.migration.config.ts"
   },

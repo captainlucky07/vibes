@@ -139,7 +139,7 @@ then one folder per function. Pattern:
 
 Live functions: `updateMyProfile`, `deactivateMyAccount`, `createVenue`,
 `respondEventArtist`, `respondStaffAssociation`, `awardCheckInCoins`,
-`viewVerificationDoc`.
+`viewVerificationDoc`, `createBusinessApplication`.
 
 `awardCheckInCoins` (Step 12) is the coin-award path: it verifies the caller,
 validates the venue (and that any event belongs to it), then — as the service
@@ -182,6 +182,38 @@ call sites — a uid-keyed folder is enforceable and IDOR-proof (a user can only
 write their own folder; attaching that object to an entity is separately gated by
 the entity table's own RLS).
 
+### Businesses / BusinessApplication (Step 14B)
+
+`services/businesses` exposes only the Base44 `BusinessApplication` CRUD
+(`list` / `create` / `update`). The fat Base44 record is split across three
+Supabase tables (0005): `businesses` (identity), `business_members` (the
+`business_owner`), `business_applications` (the vetting workflow). The **Base44
+`BusinessApplication.id` is preserved as `business_applications.id`** — the
+bridge for the later verification step:
+`VerificationDocument.application_id → business_applications.id → business_id → businesses.id`,
+and `business_members` ownership satisfies `owns_verification_subject('business')`.
+
+`public.businesses` has **no client INSERT policy**, so
+`createBusinessApplication` is an Edge Function: verified caller → get-or-create
+the caller's `businesses` + `business_owner` membership (shared `_shared/business.ts`
+helper; `createVenue`'s own inline bootstrap is left untouched) → create the
+application, atomically, preserving a caller-supplied UUID and returning the
+existing open application if one already exists (one-open-per-business).
+`updateBusinessApplication` is a direct RLS'd write that routes business fields to
+`businesses` (owner/admin) and workflow fields to `business_applications` (owner
+while `draft|more_info`, or admin); `reviewed_by: 'admin'` → `reviewer_id =` the
+calling admin's uid (suppressed on read — no consumer). `listBusinessApplications`
+reads `business_applications` with a `businesses` + linked-`venues.city` embed;
+`logo_url` resolves through the Step 13 storage boundary; `owner_email` surfaces
+`businesses.contact_email` (the login email is in `auth.users`, not joinable).
+
+**Dropped** Base44-only / write-only `BusinessApplication` fields (no live
+consumer): `address`, `website`, `social_links`, `representative_name`,
+`license_number`, `category`, `cover_url`, `photos`, `owner_name`,
+`representative_id`. (`cover_url` / `photos` are persisted on the venue at submit;
+`city` derives from the linked venue.) **No new migration** — 0005 already holds
+every mapped field.
+
 ---
 
 ## 4. Migration strategy
@@ -222,10 +254,12 @@ the entity table's own RLS).
 
 | Migrated to Supabase (staging) | Still on Base44 |
 | --- | --- |
-| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards`, `storage` | everything else |
+| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards`, `storage`, `businesses` | everything else |
 
 Staging build sets
-`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards/storage=supabase`.
+`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards/storage/businesses=supabase`.
+`businesses` = the `BusinessApplication` CRUD; the `businesses` / `business_members`
+identity is already synthesised for every venue owner (Step 7 `createVenue`).
 Production sets no flags (all Base44). `event_artists` follows
 `VITE_BACKEND_events`; **`likes` follow `VITE_BACKEND_posts`** (`createLike` /
 `deleteLikes` are part of the `posts` contract, not a separate `services/likes`).
@@ -250,12 +284,17 @@ a fixed list — re-check before each step):
    Function writes the check-in + append-only ledger row as the service role;
    `rewards` provider is read-only (ledger + synthesised labels). Check-in
    history is migrated as facts; opening balances are NOT re-migrated (Step 5).
-6. `businesses` (reconcile against the businesses already synthesised by
-   `createVenue`), then `subscriptions`, `promotions`, `bookings`.
-7. `verification` — needs its subject domains; the `verification` bucket + the
-   `viewVerificationDoc` function already exist (Step 13). This step wires
-   `listVerificationDocuments` / `createVerificationDocument` and copies the
-   Base44 private objects (each needs a Base44 `CreateFileSignedUrl` to fetch).
+6. ~~`businesses` / `business_applications`~~ — **done (Step 14B)**:
+   `createBusinessApplication` Edge Function bootstraps `businesses` +
+   `business_owner` membership + the application (Base44 UUID preserved).
+   `migrate-business-applications.mjs` reuses the `createVenue`-synthesised
+   business per owner. Establishes the verification bridge. Then `subscriptions`,
+   `promotions`, `bookings`.
+7. `verification` — the `verification` bucket + `viewVerificationDoc` (Step 13)
+   and the `business_applications` subject bridge (Step 14B) now exist. This step
+   wires `listVerificationDocuments` / `createVerificationDocument` (get-or-create
+   a `verification_requests` row for the subject) and copies the Base44 private
+   objects (each needs a Base44 `CreateFileSignedUrl` to fetch).
 8. `tonight` — last; ideally becomes a server-side ranked-rails RPC.
 9. admin surfaces — re-verify each flow after its domain moves.
 
@@ -383,6 +422,34 @@ migration for these without sign-off):
     `mediaMovedToStorage` — a media column that Step 13 rewrote from a CDN URL to
     a Storage path is not a source↔target mismatch; `reconcile-storage.mjs` owns
     verifying those.
+- **Step 14B (businesses / BusinessApplication) — decisions carried, NO new migration:**
+  - **`createBusinessApplication` is an Edge Function** — `public.businesses` has
+    no client INSERT policy. It bootstraps `businesses` + the `business_owner`
+    membership + the application atomically (rolls back a freshly-created
+    business if the application insert fails). Overlaps `createVenue`'s bootstrap;
+    the two stay independent — the shared get-or-create lives in
+    `supabase/functions/_shared/business.ts`, `createVenue` is unchanged.
+  - **The Base44 `BusinessApplication.id` is preserved** as
+    `business_applications.id` — no `legacy_application_id` column. Bridge:
+    `VerificationDocument.application_id → business_applications.id → business_id
+    → businesses.id`.
+  - **Dropped write-only fields** (no live consumer): `address`, `website`,
+    `social_links`, `representative_name`, `license_number`, `category`,
+    `cover_url`, `photos`, `owner_name`, `representative_id`. `city` derives from
+    the linked venue (`undefined` until a venue is linked); `owner_email`
+    surfaces `businesses.contact_email`.
+  - **Behaviour change:** starting the register wizard now eagerly creates a
+    permanent `businesses` row + owner membership (Base44: a draft application
+    was nothing permanent). Role activation is unaffected — a draft application
+    already counted.
+  - **`reviewed_by: 'admin'`** (a literal string in the Base44 UI) → `reviewer_id
+    =` the calling admin's uid; suppressed from the read shape.
+  - **One open application per business** (`business_applications_open_uniq`) is
+    stricter than Base44 — `createBusinessApplication` returns the existing open
+    row; the migration processes newest-first and reports later duplicates as
+    `skipped(duplicate-open)` / `deduplicatedOpen`.
+  - The verification-document / `verification_requests` migration is **NOT** in
+    this step.
 
 ---
 
@@ -475,6 +542,7 @@ implementation changed; do not weaken a test to get green.
 | Check-ins | `npm run test:checkins` | local stack + Edge Runtime |
 | Rewards | `npm run test:rewards` | local Supabase stack |
 | Storage | `npm run test:storage` | local stack (storage service) |
+| Businesses (BusinessApplication) | `npm run test:businesses` | local stack + Edge Runtime |
 | Edge Functions | `npm run test:functions` | local stack + Edge Runtime |
 | Migration tooling | `npm run test:migration` | local Supabase stack |
 | DB lint | `npx supabase db lint` | local Supabase stack |

@@ -131,6 +131,9 @@ jobs:
       - name: Storage domain suite
         run: npm run test:storage
 
+      - name: Businesses domain suite
+        run: npm run test:businesses
+
       - name: Edge Function suite
         run: npm run test:functions
 

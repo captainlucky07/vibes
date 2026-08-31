@@ -16,6 +16,8 @@ scripts/migration/
   migrate-content.mjs     dry-run / apply / reconcile  → Supabase (staging)  [Step 11: posts + comments + likes]
   migrate-engagement.mjs  dry-run / apply / reconcile  → Supabase (staging)  [Step 12: check-ins (+ reward invariants)]
   migrate-storage.mjs     dry-run / apply / reconcile  → Supabase (staging)  [Step 13: media URLs → the `media` bucket]
+  export-business-applications.mjs  one-time export from Base44 → JSON       [Step 14B]
+  migrate-business-applications.mjs dry-run / apply / reconcile → Supabase (staging)  [Step 14B: BusinessApplication → businesses + business_applications]
   lib/
     mapping.mjs            PURE Base44→Supabase field mapping (fully unit-tested)
     config.mjs             env + the staging safety gate
@@ -41,6 +43,8 @@ scripts/migration/
     reconcile-engagement.mjs  check-ins reconcile + read-only reward-ledger invariants (Step 12)
     storage.mjs             media-value classification + download→`media` bucket engine (Step 13)
     reconcile-storage.mjs    read-only: unmigrated URLs, dangling paths, orphan objects (Step 13)
+    business-applications.mjs   BusinessApplication plan + engine (Step 14B; get-or-creates businesses + owner membership, preserves the Base44 UUID)
+    reconcile-business-applications.mjs   read-only: preserved-id / field / one-open-app-per-business checks (Step 14B)
   __tests__/                npm run test:migration
 ```
 
@@ -620,7 +624,58 @@ migrated.
 
 ---
 
-## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12 / 13)
+## Step 14B — Businesses + Business Applications migration (staging only)
+
+`export-business-applications.mjs` (one-time Base44 pull, mirrors
+`export-users.mjs`) → `staging-business-applications.json`, then
+`migrate-business-applications.mjs --file staging-business-applications.json
+[--apply] [--limit N] [--reviewer-id <uuid>]`.
+
+One Base44 `BusinessApplication` maps onto **two** Supabase rows:
+
+- `public.businesses` (+ a `business_members` `business_owner` row for the
+  resolved owner) — **get-or-created**, reusing the business Step 7 / `createVenue`
+  already synthesised for that owner. `legal_name` / `business_type` are gap-filled
+  only when the stored value is still the bootstrap default (D5).
+- `public.business_applications` — the Base44 `id` (v4 UUID) is **reused as-is**
+  as the PK (no `legacy_application_id` column). `status` and `liquor_license`
+  carry over 1:1; `admin_feedback` too. The ~10 write-only Base44 fields
+  (`address`, `website`, `social_links`, `representative_name`, `license_number`,
+  `category`, `cover_url`, `photos`, `owner_name`, `representative_id`) are
+  **dropped** — no live consumer (D2). `city` is not stored; the provider derives
+  it from the linked venue on read.
+- `reviewed_by: 'admin'` → `reviewer_id` = the run's resolved admin UUID
+  (`--reviewer-id`, else the first `user_roles` admin). The literal `'admin'` is
+  never persisted (D4).
+
+- **One open application per business.** A second non-terminal application for a
+  business that already has one is `skipped(duplicate-open)`, never a second row
+  (matches `business_applications_open_uniq`). An owner that can't be resolved is
+  `skipped(owner-unresolved)`.
+- `MIGRATION_TARGET ∈ {local,staging}` gate — no production path.
+- `reconcile-business-applications.mjs` (read-only): preserved-id, field-level,
+  `created_at`, one-open-app-per-business, and owner-membership checks. A
+  preserved-UUID plan that isn't in the DB but whose business already has an open
+  app is `deduplicatedOpen` (info, not a failure).
+
+```bash
+# dry run (reconcile shows business_applications FAIL until --apply)
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-business-applications.mjs --file staging-business-applications.json
+
+# apply
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-business-applications.mjs --file staging-business-applications.json --apply
+```
+
+The `businesses` provider (`src/services/businesses/supabase.ts`) stays behind
+`VITE_BACKEND_businesses` (unset in production). `createBusinessApplication` runs
+as an Edge Function that authenticates the caller and get-or-creates their
+business — the browser never INSERTs `businesses`.
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12 / 13 / 14B)
 
 - [ ] Staging migration reconciled clean and a sample of users completed the
       "set your new password" flow and logged in.

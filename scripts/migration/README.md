@@ -14,6 +14,7 @@ scripts/migration/
   migrate-artists.mjs     dry-run / apply / reconcile  → Supabase (staging)  [Step 9: artists + event_artists]
   migrate-social.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 10: follows + reviews]
   migrate-content.mjs     dry-run / apply / reconcile  → Supabase (staging)  [Step 11: posts + comments + likes]
+  migrate-engagement.mjs  dry-run / apply / reconcile  → Supabase (staging)  [Step 12: check-ins (+ reward invariants)]
   lib/
     mapping.mjs            PURE Base44→Supabase field mapping (fully unit-tested)
     config.mjs             env + the staging safety gate
@@ -35,6 +36,8 @@ scripts/migration/
     comments.mjs            comments plan + engine (Step 11; text↔body, post FK resolved)
     likes.mjs               likes plan + engine (Step 11; composite PK (post_id,user_id))
     reconcile-content.mjs    posts + comments + likes reconciliation (Step 11, read-only)
+    checkins.mjs             check-ins plan + engine (Step 12; facts only, no ledger row; daily-reward dedupe)
+    reconcile-engagement.mjs  check-ins reconcile + read-only reward-ledger invariants (Step 12)
   __tests__/                npm run test:migration
 ```
 
@@ -509,7 +512,75 @@ object: `{ "posts": [...], "comments": [...], "likes": [...] }`. Prereqs: Steps
 
 ---
 
-## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11)
+## Step 12 — Check-ins + Rewards domains (staging read cutover)
+
+`migrate-engagement.mjs --file <engagement.json> [--apply]`. The export file is a
+JSON object: `{ "checkIns": [...], "rewards": [...] }`. Prereqs: Steps 5, 7, 8.
+
+### Check-ins → `public.check_ins` (facts only)
+
+- `user_id` → the Step-5 auth id; unresolved → `skipped(user-unresolved)`, never
+  a fabricated user.
+- `venue_id` → a migrated venue. `check_ins.venue_id` is `NOT NULL` with
+  `ON DELETE RESTRICT`, so an unresolved venue → `skipped(venue-unresolved)`,
+  reported, NEVER a fabricated venue.
+- `event_id` → a migrated event; unresolved → `event_id` null + a note
+  (`ON DELETE SET NULL`).
+- `user_name` / `venue_name` (denormalised columns) and `verified` / `method` /
+  `lat` / `lng` carried; unknown `method` → `manual`; out-of-range `lat`/`lng`
+  → null.
+- `coins_awarded` is carried as a **historical number**. It does **not** create a
+  `reward_ledger` row — Step 5 already migrated the full balance as the opening
+  ledger entry, so a new row would double-count.
+- `checkin_local_day` is filled by a `BEFORE INSERT` trigger from the venue
+  timezone — never set by the tool.
+- The `check_ins_one_reward_per_day` partial unique index is respected: a second
+  reward-bearing check-in for the same `(user, venue, local-day)` is re-inserted
+  with `coins_awarded = 0` + a note (the coins are already in the opening
+  balance). **This zeroing is sticky** — a re-run never bumps it back up.
+- id (v4 UUID) + `created_date` → `created_at` preserved on INSERT; drift on an
+  existing row is reported, never overwritten.
+
+### Rewards → NOT migrated (read-only invariant checks only)
+
+Step 5 loaded each user's full coin balance as one `reward_ledger` row
+(`reason='adjustment'`, `ref_type='migration:opening_balance'`). Migrating Base44
+`RewardTransaction` history would double-count. The `rewards` array in the export
+is used **only** by `reconcile-engagement.mjs` to assert:
+
+- `profiles.coin_balance == sum(reward_ledger.delta)` (mirror invariant)
+- `latest reward_ledger.balance_after == profiles.coin_balance` (snapshot)
+- opening-balance `delta == sum(base44 RewardTransaction deltas)` for that user
+  (history invariant; `info` severity when the export has no rows)
+
+Any mismatch is **reported, never repaired** — the tool does not write to
+`reward_ledger` or `profiles.coin_balance` at all.
+
+### Check-in / reward writes (provider)
+
+- `listCheckIns` → direct Supabase read (`check_ins_select using (true)`; the row
+  carries `user_name` / `venue_name`). `listRewardTransactions` → direct read of
+  `reward_ledger` (`user_id = auth.uid() OR is_admin()`), synthesising a display
+  label from the `reward_reason` enum + `ref_type`.
+- `checkIn()` → the **`awardCheckInCoins` Edge Function** — `check_ins` has no
+  client INSERT policy and the check-in + ledger write must be one server
+  operation. The browser is never trusted to request a coin amount.
+- **No client write path** to `check_ins`, `reward_ledger`, or
+  `profiles.coin_balance` exists or was added.
+
+```bash
+# dry run (pre-flight + invariants; reconcile shows check-ins FAIL until --apply)
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-engagement.mjs --file staging-engagement.json
+
+# apply
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-engagement.mjs --file staging-engagement.json --apply
+```
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12)
 
 - [ ] Staging migration reconciled clean and a sample of users completed the
       "set your new password" flow and logged in.

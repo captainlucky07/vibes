@@ -122,6 +122,12 @@ jobs:
       - name: Content (posts + comments + likes) domain suite
         run: npm run test:content
 
+      - name: Check-ins domain suite
+        run: npm run test:checkins
+
+      - name: Rewards domain suite
+        run: npm run test:rewards
+
       - name: Edge Function suite
         run: npm run test:functions
 

@@ -136,7 +136,17 @@ then one folder per function. Pattern:
 - Strict field whitelists; generic error bodies; top-level try/catch; CORS via
   `_shared/http.ts`.
 
-Live functions: `updateMyProfile`, `deactivateMyAccount`, `createVenue`.
+Live functions: `updateMyProfile`, `deactivateMyAccount`, `createVenue`,
+`respondEventArtist`, `respondStaffAssociation`, `awardCheckInCoins`.
+
+`awardCheckInCoins` (Step 12) is the coin-award path: it verifies the caller,
+validates the venue (and that any event belongs to it), then — as the service
+role — inserts the `check_ins` row **and** the append-only `reward_ledger` row,
+relying on the `check_ins_one_reward_per_day` partial unique index so a replay
+or a second same-day visit records a `coins_awarded = 0` check-in instead of a
+second reward. It recomputes `profiles.coin_balance` from `sum(reward_ledger.delta)`
+afterwards; the ledger is the source of truth, the balance is its mirror. On a
+ledger-write failure it compensates by zeroing the check-in it just wrote.
 
 ---
 
@@ -178,13 +188,15 @@ Live functions: `updateMyProfile`, `deactivateMyAccount`, `createVenue`.
 
 | Migrated to Supabase (staging) | Still on Base44 |
 | --- | --- |
-| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments` | everything else |
+| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards` | everything else |
 
 Staging build sets
-`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments=supabase`.
+`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards=supabase`.
 Production sets no flags (all Base44). `event_artists` follows
 `VITE_BACKEND_events`; **`likes` follow `VITE_BACKEND_posts`** (`createLike` /
 `deleteLikes` are part of the `posts` contract, not a separate `services/likes`).
+`checkins` and `rewards` are separate flags but move together — a check-in writes
+a reward and the coin balance is a `rewards`-domain read.
 
 **Dependency-aware order** (derived from foreign keys + the Base44 functions, not
 a fixed list — re-check before each step):
@@ -194,8 +206,10 @@ a fixed list — re-check before each step):
 3. ~~`posts`, `comments`~~ (+ `likes`) — **done (Step 11)**: direct RLS'd, no Edge Function. `type`↔`media_kind` (checkin↔none), `media_url`↔`media_path` (Base44 CDN URLs kept), `venue_name`/`event_name` + comment `user_name`/`user_avatar` derived via embeds. Media stays on the Base44 CDN — storage is its own step.
 4. `storage` — buckets + RLS + object copy + URL rewrite. Must precede any
    production cutover of a media-bearing domain.
-5. `checkins` + `rewards` — together; a coin-award Edge Function writes the
-   check-in and the append-only ledger row atomically.
+5. ~~`checkins` + `rewards`~~ — **done (Step 12)**: `awardCheckInCoins` Edge
+   Function writes the check-in + append-only ledger row as the service role;
+   `rewards` provider is read-only (ledger + synthesised labels). Check-in
+   history is migrated as facts; opening balances are NOT re-migrated (Step 5).
 6. `businesses` (reconcile against the businesses already synthesised by
    `createVenue`), then `subscriptions`, `promotions`, `bookings`.
 7. `verification` — needs its subject domains + storage.
@@ -264,6 +278,41 @@ migration for these without sign-off):
     (`created_by_id OR admin`). `updatePost` throws "not permitted" for a
     non-owner non-moderator. Fixing it (venue-scoped moderation) is a future
     decision — not done in Step 11.
+- **Step 12 (check-ins + rewards) — decisions carried, NO schema change:**
+  - **No schema change was needed.** The `check_ins_one_reward_per_day` partial
+    unique index (`unique(user_id, venue_id, checkin_local_day) where
+    coins_awarded > 0`, migration 0010) already is the replay / one-reward-per-
+    venue-per-day guard. `checkin_local_day` is set by a `BEFORE INSERT` trigger
+    from the venue timezone.
+  - **Reward reasons.** `public.reward_reason` is a 4-value enum
+    (`check_in|referral|adjustment|promo`); Base44 `RewardTransaction.reason` is
+    free text. `rewards/supabase.ts` synthesises a human label from the enum +
+    `ref_type` (opening-balance rows → `"Opening balance"`), keeping the raw enum
+    in a `reason_code` field.
+  - **Opening balances are NOT re-migrated.** Step 5 already loaded each user's
+    full coin balance as one `reward_ledger` row (`reason='adjustment'`,
+    `ref_type='migration:opening_balance'`) whose `delta` equals the sum of all
+    historical Base44 rewards. Migrating `RewardTransaction` history would
+    double-count. `migrate-engagement.mjs` migrates check-in **facts** only
+    (`coins_awarded` carried as a number, no new ledger row) and uses the
+    `rewards` export solely for read-only invariant checks
+    (`coin_balance == sum(delta) == latest balance_after`; opening `delta` ==
+    sum of Base44 deltas).
+  - **A migrated reward-bearing duplicate** (a second Base44 check-in for the
+    same user/venue/day with coins) is inserted with `coins_awarded = 0` + a
+    note — the coins are already in the opening balance. This zeroing is sticky
+    across re-runs (the engine never bumps it back up).
+  - **`awardCheckInCoins` is not fully atomic in one statement** — it inserts the
+    check-in, then the ledger row, then recomputes the balance. A ledger-insert
+    failure compensates by zeroing the just-written check-in. Under rare
+    concurrent cross-venue check-ins the per-row `balance_after` snapshot may
+    skew, but it is never displayed and `sum(delta)` (each delta server-set to
+    exactly `CHECK_IN_REWARD`) stays authoritative. A single `plpgsql` RPC would
+    tighten this — deferred, not required (matches Base44's non-atomic
+    `awardCheckInCoins.js`).
+  - **`CHECK_IN_REWARD = 10`** in the Edge Function (Base44 uses the same value).
+    No GPS / QR / time-window validation yet — `verified: false`,
+    `method: 'manual'` — identical to Base44's current behaviour ("Phase 7").
 
 ---
 
@@ -353,6 +402,8 @@ implementation changed; do not weaken a test to get green.
 | Artists | `npm run test:artists` | local Supabase stack |
 | Social (follows + reviews) | `npm run test:social` | local Supabase stack |
 | Content (posts + comments + likes) | `npm run test:content` | local Supabase stack |
+| Check-ins | `npm run test:checkins` | local stack + Edge Runtime |
+| Rewards | `npm run test:rewards` | local Supabase stack |
 | Edge Functions | `npm run test:functions` | local stack + Edge Runtime |
 | Migration tooling | `npm run test:migration` | local Supabase stack |
 | DB lint | `npx supabase db lint` | local Supabase stack |

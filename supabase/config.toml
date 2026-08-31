@@ -432,6 +432,13 @@ verify_jwt = false
 [functions.respondStaffAssociation]
 verify_jwt = false
 
+# Phase 1 Step 12 — check-in + coin award. `check_ins` / `reward_ledger` have no
+# client write policy and the ledger is append-only, so this function (verified
+# caller, service role) is the only path. The daily-unique index on check_ins is
+# the replay guard; the balance is recomputed from sum(reward_ledger.delta).
+[functions.awardCheckInCoins]
+verify_jwt = false
+
 [analytics]
 enabled = true
 port = 54327

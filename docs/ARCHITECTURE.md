@@ -297,10 +297,10 @@ creates **no** row.
 
 | Migrated to Supabase (staging) | Still on Base44 |
 | --- | --- |
-| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards`, `storage`, `businesses`, `verification`, `bookings`, `subscriptions` | `promotions`, `tonight` |
+| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards`, `storage`, `businesses`, `verification`, `bookings`, `subscriptions`, `promotions` | `tonight` |
 
 Staging build sets
-`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards/storage/businesses/verification/bookings/subscriptions=supabase`.
+`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards/storage/businesses/verification/bookings/subscriptions/promotions=supabase`.
 `bookings` depends only on `venues` (+ `events` / `staff`); the sole live create
 path is a venue owner (`BizBookings.jsx`), covered by `owns_venue` — no Edge
 Function. Base44's denormalised `venue_name` / `event_name` / `venue_owner_id` are
@@ -310,6 +310,15 @@ write) + `business_subscriptions`. Base44 `business_user_id` → `business_id` v
 `business_members` (the caller's `business_owner` row for a write; every user who
 can reach the subscription UI has one). `plan_code` / `plan_name` are derived from
 the `subscription_plans` embed, never copied onto the row. No Edge Function.
+`promotions` = the paid-campaign catalog (`promotion_products`, public read /
+admin write) + `campaigns` (private to business members + admins). Base44
+`business_user_id` → `business_id` (same bridge); `budget` ↔ `budget_zar`;
+`product_code` ↔ `product_id` (by `promotion_products.code`); `venue_name` /
+`event_name` / `product_name` derived from embeds and dropped on write; `post_id`
+/ `music_preferences` dropped (proven unused). `createCampaign` status is clamped
+to `draft` / `pending_payment`. The legacy Base44 `Promotion` (venue-offers
+"Offers" tab) has no Supabase table — `listPromotions()` returns `[]` (deferred
+to Phase 2). No Edge Function.
 `verification` needs `storage` + `businesses` on Supabase too (private uploads +
 the `application_id` bridge).
 `businesses` = the `BusinessApplication` CRUD; the `businesses` / `business_members`
@@ -366,9 +375,15 @@ a fixed list — re-check before each step):
    upserts the catalog by `code`, resolves `business_user_id → business_id` and
    `plan_code → plan_id`, one subscription per business (newest wins), skips (never
    fabricates) an unresolved user / business / plan.
-10. `promotions` — commerce (`0011`). BLOCKED on a decision for the legacy
-   `Promotion` surface (no Supabase table; `VenueProfile.jsx` reads it). `Campaign`
-   also needs the `business_user_id → business_id` bridge + `budget → budget_zar`.
+10. ~~`promotions`~~ — **done (Step 18)**: `campaigns` + `promotion_products`
+   provider (direct RLS'd, no Edge Function). `business_user_id → business_id`
+   (Step-17 bridge), `budget ↔ budget_zar`, `product_code ↔ product_id` (by
+   `code`), denormalised names via embeds, `post_id`/`music_preferences` dropped,
+   `createCampaign` status clamped to `draft`/`pending_payment`.
+   `migrate-promotions.mjs` upserts the catalog by `code`, resolves the campaign's
+   business + product, skips (never fabricates) an unresolved user/business. The
+   legacy `Promotion` is deferred to Phase 2 — `listPromotions()` returns `[]`
+   (no table, no migration, no React change — D1 = D).
 11. `tonight` — last; ideally becomes a server-side ranked-rails RPC.
 12. admin surfaces — re-verify each flow after its domain moves.
 
@@ -378,9 +393,9 @@ migration for these without sign-off):
 - **CommunityEvent** — Base44 carries `event_type`, `privacy`, `rules`, `lat`,
   `lng`, and a moderation state with no `public.events` column. Decide: extend
   `events` or add `community_events`.
-- **Promotion** (legacy per-venue offers) — no Supabase table; only `campaigns` +
-  `promotion_products` exist. Decide: fold into `campaigns`, add a table, or
-  retire the surface.
+- ~~**Promotion** (legacy per-venue offers)~~ — **decided (Step 18, D1 = D):**
+  deferred to Phase 2. `listPromotions()` returns `[]` on Supabase — no table, no
+  migration, no React change; the "Offers" tab keeps its (always-empty) state.
 - **Step 9 (artists) — decisions carried, no schema change made:**
   - ~~`PromoterProfile.photo_url` has no `public.promoter_profiles` column.~~
     **Resolved (Step 13):** `promoter_profiles.photo_path` added (migration 0018,
@@ -589,6 +604,28 @@ migration for these without sign-off):
     migration processes newest-first, keeps the first, later rows →
     `skipped(superseded)`. An unresolved user / business / plan is
     `skipped(...)` and reported, never fabricated.
+- **Step 18 (promotions) — decisions carried, NO new migration (D8):**
+  - **No Edge Function.** `promotion_products_write` = `is_admin()`;
+    `campaigns_insert` = `business_member_of(business_id) IS NOT NULL`. The
+    provider resolves the caller's OWNED `business_id` (never a client
+    `business_user_id`) and **clamps `createCampaign` status to `draft` /
+    `pending_payment`** (D5). `campaigns` stays private (member/admin RLS) —
+    `budget_zar` / `admin_feedback` never leak.
+  - **`business_user_id → business_id`** via `business_members` (the Step-17
+    bridge). `budget → budget_zar`; `product_code → product_id` (lookup on
+    `promotion_products.code`); `venue_name` / `event_name` / `product_name`
+    derived from `venues(name)` / `events(title)` / `promotion_products(name, code)`
+    embeds and **dropped on write**.
+  - **`post_id` and `music_preferences` are DROPPED** (D3/D4) — proven zero
+    reads/writes across the whole tree, no FK/grouping role.
+  - **Base44 ids preserved**: `Campaign.id` (v4 UUID); a `PromotionProduct.id`
+    only on a fresh catalog insert (an existing row matched on `code` — the
+    seed's `boost_event`/`feature_venue`/`city_takeover` included — keeps its id).
+  - **Legacy `Promotion` (D1 = D):** no table, no migration. `listPromotions()`
+    returns `[]`. The `VenueProfile` "Offers" tab is unchanged and keeps its
+    empty state (nothing ever created a `Promotion`).
+  - An unresolved user / business → `skipped(...)` and reported, never
+    fabricated. Unresolved `venue_id` / `event_id` / `product_code` → null + note.
 
 ---
 
@@ -685,6 +722,7 @@ implementation changed; do not weaken a test to get green.
 | Verification | `npm run test:verification` | local stack + Edge Runtime |
 | Bookings | `npm run test:bookings` | local Supabase stack |
 | Subscriptions | `npm run test:subscriptions` | local Supabase stack |
+| Promotions | `npm run test:promotions` | local Supabase stack |
 | Edge Functions | `npm run test:functions` | local stack + Edge Runtime |
 | Migration tooling | `npm run test:migration` | local Supabase stack |
 | DB lint | `npx supabase db lint` | local Supabase stack |

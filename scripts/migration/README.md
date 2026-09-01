@@ -24,6 +24,8 @@ scripts/migration/
   migrate-bookings.mjs      dry-run / apply / reconcile → Supabase (staging) [Step 16: Booking → bookings]
   export-subscriptions.mjs  one-time export from Base44 → JSON              [Step 17]
   migrate-subscriptions.mjs dry-run / apply / reconcile → Supabase (staging) [Step 17: SubscriptionPlan + BusinessSubscription]
+  export-promotions.mjs     one-time export from Base44 → JSON              [Step 18]
+  migrate-promotions.mjs    dry-run / apply / reconcile → Supabase (staging) [Step 18: PromotionProduct + Campaign]
   lib/
     mapping.mjs            PURE Base44→Supabase field mapping (fully unit-tested)
     config.mjs             env + the staging safety gate
@@ -57,6 +59,8 @@ scripts/migration/
     reconcile-bookings.mjs     read-only: preserved-id / venue / field / unique-reference checks (Step 16)
     subscriptions.mjs          plan upsert-by-code + BusinessSubscription plan + engine (Step 17; business_user_id → business_id, plan_code → plan_id, one per business)
     reconcile-subscriptions.mjs  read-only: catalog field-level + preserved-id / plan / field / one-per-business checks (Step 17)
+    promotions.mjs             product upsert-by-code + Campaign plan + engine (Step 18; business_user_id → business_id, product_code → product_id, budget → budget_zar, drops post_id/music_preferences)
+    reconcile-promotions.mjs   read-only: catalog field-level + preserved-id / business / product / venue / event / field checks (Step 18)
   __tests__/                npm run test:migration
 ```
 
@@ -816,7 +820,50 @@ bridge). No Edge Function.
 
 ---
 
-## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12 / 13 / 14B / 14C / 16 / 17)
+## Step 18 — Promotions migration (staging only)
+
+`export-promotions.mjs` (Base44 admin-token → `staging-promotions.json`, shape
+`{ products, campaigns }`), then `migrate-promotions.mjs --file
+staging-promotions.json [--apply] [--limit N]`.
+
+- **`PromotionProduct` → `promotion_products`**: upsert keyed on `code` (unique).
+  Fresh insert preserves the Base44 id; an existing row (matched on `code`, the
+  seed's rows included) keeps its id and only drifting fields update.
+- **`Campaign` → `campaigns`**:
+  - `business_user_id` → Step-5 auth id → the owner's `business_owner` business.
+    Unresolved user → `skipped(user-unresolved)`; resolved user with NO owned
+    business → `skipped(no-business)` (run Step 7 / 14B first — never fabricated).
+  - `product_code` → the migrated catalog row by `code` (`product_id` nullable);
+    `venue_id` / `event_id` → migrated row or null + note.
+  - `budget → budget_zar`; `campaign_type` / `objective` / `status` map 1:1
+    (status → the `campaign_status` enum, identical to Base44).
+  - `post_id` / `music_preferences` / `venue_name` / `event_name` / `product_name`
+    are **dropped** (no column; proven zero reads/writes).
+  - the Base44 `Campaign.id` (v4 UUID) is reused; `created_date → created_at`.
+- `MIGRATION_TARGET ∈ {local,staging}` gate. Idempotent (dates compared by
+  calendar day, numeric by value). `reconcile-promotions.mjs` (read-only):
+  catalog field-level by `code`; campaigns preserved-id / business / product-by-code
+  / venue / event / field-level.
+- **The legacy `Promotion` entity is NOT migrated** — deferred to Phase 2. The
+  Supabase provider's `listPromotions()` returns `[]` (no table, no data).
+
+```bash
+# dry run (reconcile shows products FAIL until --apply, campaigns PASS)
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-promotions.mjs --file staging-promotions.json
+
+# apply
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-promotions.mjs --file staging-promotions.json --apply
+```
+
+The `promotions` provider stays behind `VITE_BACKEND_promotions` (unset in
+production); it needs `businesses` on Supabase. No Edge Function — a member
+inserts a campaign under `campaigns_insert` and admins review via `campaigns_update`.
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12 / 13 / 14B / 14C / 16 / 17 / 18)
 
 - [ ] Staging migration reconciled clean and a sample of users completed the
       "set your new password" flow and logged in.

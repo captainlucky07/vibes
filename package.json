@@ -28,6 +28,7 @@
     "test:verification": "vitest run --config vitest.verification.config.ts",
     "test:bookings": "vitest run --config vitest.bookings.config.ts",
     "test:subscriptions": "vitest run --config vitest.subscriptions.config.ts",
+    "test:promotions": "vitest run --config vitest.promotions.config.ts",
     "test:functions": "vitest run --config vitest.functions.config.ts",
     "test:migration": "vitest run --config vitest.migration.config.ts"
   },

@@ -143,6 +143,9 @@ jobs:
       - name: Subscriptions domain suite
         run: npm run test:subscriptions
 
+      - name: Promotions domain suite
+        run: npm run test:promotions
+
       - name: Edge Function suite
         run: npm run test:functions
 

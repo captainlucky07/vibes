@@ -56,6 +56,7 @@ Run it locally before finishing a change:
 | `npm run test:businesses` | yes (Edge Runtime) |
 | `npm run test:verification` | yes (Edge Runtime) |
 | `npm run test:bookings` | yes |
+| `npm run test:subscriptions` | yes |
 | `npm run test:functions` | yes (Edge Runtime) |
 | `npm run test:migration` | yes |
 | `npx supabase db lint` | yes |

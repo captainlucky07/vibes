@@ -297,14 +297,19 @@ creates **no** row.
 
 | Migrated to Supabase (staging) | Still on Base44 |
 | --- | --- |
-| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards`, `storage`, `businesses`, `verification`, `bookings` | `subscriptions`, `promotions`, `tonight` |
+| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards`, `storage`, `businesses`, `verification`, `bookings`, `subscriptions` | `promotions`, `tonight` |
 
 Staging build sets
-`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards/storage/businesses/verification/bookings=supabase`.
+`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards/storage/businesses/verification/bookings/subscriptions=supabase`.
 `bookings` depends only on `venues` (+ `events` / `staff`); the sole live create
 path is a venue owner (`BizBookings.jsx`), covered by `owns_venue` — no Edge
 Function. Base44's denormalised `venue_name` / `event_name` / `venue_owner_id` are
 dropped (re-derived via embeds on read); `date`/`time` ↔ `booking_date`/`booking_time`.
+`subscriptions` = the plan catalog (`subscription_plans`, public read / admin
+write) + `business_subscriptions`. Base44 `business_user_id` → `business_id` via
+`business_members` (the caller's `business_owner` row for a write; every user who
+can reach the subscription UI has one). `plan_code` / `plan_name` are derived from
+the `subscription_plans` embed, never copied onto the row. No Edge Function.
 `verification` needs `storage` + `businesses` on Supabase too (private uploads +
 the `application_id` bridge).
 `businesses` = the `BusinessApplication` CRUD; the `businesses` / `business_members`
@@ -353,12 +358,19 @@ a fixed list — re-check before each step):
    preserves the Base44 `Booking.id`, skips an unresolved venue (NOT NULL +
    restrict), nulls an unresolved event/staff, maps `created_by_id → customer_id`,
    generates a `reference` when absent.
-9. `subscriptions` / `promotions` — commerce (`0011`). `subscriptions` needs a
-   `business_user_id → business_id` bridge (via `business_members`). `promotions`
-   is BLOCKED on a decision for the legacy `Promotion` surface (no Supabase
-   table; `VenueProfile.jsx` reads it).
-10. `tonight` — last; ideally becomes a server-side ranked-rails RPC.
-11. admin surfaces — re-verify each flow after its domain moves.
+9. ~~`subscriptions`~~ — **done (Step 17)**: `subscriptions/supabase.ts`
+   (list/create/update for both `subscription_plans` and `business_subscriptions`,
+   direct RLS'd — `updateSubscriptionPlan` is admin-only RLS, `createBusinessSubscription`
+   resolves the caller's `business_owner` business, no Edge Function). `plan_code`
+   / `plan_name` derived from a `subscription_plans` embed. `migrate-subscriptions.mjs`
+   upserts the catalog by `code`, resolves `business_user_id → business_id` and
+   `plan_code → plan_id`, one subscription per business (newest wins), skips (never
+   fabricates) an unresolved user / business / plan.
+10. `promotions` — commerce (`0011`). BLOCKED on a decision for the legacy
+   `Promotion` surface (no Supabase table; `VenueProfile.jsx` reads it). `Campaign`
+   also needs the `business_user_id → business_id` bridge + `budget → budget_zar`.
+11. `tonight` — last; ideally becomes a server-side ranked-rails RPC.
+12. admin surfaces — re-verify each flow after its domain moves.
 
 Known schema gaps to resolve **before** the affected step (do not create a
 migration for these without sign-off):
@@ -556,6 +568,27 @@ migration for these without sign-off):
     missing one; a unique collision on apply regenerates and retries.
   - An unresolved `venue_id` → `skipped(venue-unresolved)` (NOT NULL + restrict —
     never fabricated). Unresolved `event_id` / `preferred_staff_id` → null + note.
+- **Step 17 (subscriptions) — decisions carried, NO new migration:**
+  - **No Edge Function.** `subscription_plans_write` = `is_admin()` (admin uses
+    the provider with an admin session); `business_subscriptions_insert` =
+    `business_member_of(business_id) = 'business_owner' AND status = 'requested'`.
+    The provider resolves the caller's OWNED `business_id` from `business_members`
+    (never a client `business_user_id`) and forces `status = 'requested'`.
+  - **`business_user_id → business_id`** via `business_members` — the established
+    bridge. `RoleRoute role="business"` (the only gate to the subscription UI) is
+    `bizApps.length > 0 || ownedVenues.length > 0`; both imply a Step-14B/Step-7
+    bootstrapped `businesses` row with a `business_owner` membership, so a plain
+    client insert always has an owned business to attach to.
+  - **`plan_code` / `plan_name`** are derived from the
+    `subscription_plans(code, name)` embed — never copied onto the subscription
+    row. `venue_id` / `venue_name` (Base44 denormalised) are DROPPED.
+  - **Base44 ids preserved**: `BusinessSubscription.id`; a `SubscriptionPlan.id`
+    only on a fresh catalog insert (an existing row matched on `code` keeps its
+    id — the seed's plans included).
+  - **One subscription per business** (the app already treats it that way): the
+    migration processes newest-first, keeps the first, later rows →
+    `skipped(superseded)`. An unresolved user / business / plan is
+    `skipped(...)` and reported, never fabricated.
 
 ---
 
@@ -651,6 +684,7 @@ implementation changed; do not weaken a test to get green.
 | Businesses (BusinessApplication) | `npm run test:businesses` | local stack + Edge Runtime |
 | Verification | `npm run test:verification` | local stack + Edge Runtime |
 | Bookings | `npm run test:bookings` | local Supabase stack |
+| Subscriptions | `npm run test:subscriptions` | local Supabase stack |
 | Edge Functions | `npm run test:functions` | local stack + Edge Runtime |
 | Migration tooling | `npm run test:migration` | local Supabase stack |
 | DB lint | `npx supabase db lint` | local Supabase stack |

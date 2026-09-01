@@ -140,6 +140,9 @@ jobs:
       - name: Bookings domain suite
         run: npm run test:bookings
 
+      - name: Subscriptions domain suite
+        run: npm run test:subscriptions
+
       - name: Edge Function suite
         run: npm run test:functions
 

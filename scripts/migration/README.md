@@ -22,6 +22,8 @@ scripts/migration/
   migrate-verification.mjs  dry-run / apply / reconcile → Supabase (staging) [Step 14C: VerificationDocument → verification_requests + verification_documents + private files]
   export-bookings.mjs       one-time export from Base44 → JSON              [Step 16]
   migrate-bookings.mjs      dry-run / apply / reconcile → Supabase (staging) [Step 16: Booking → bookings]
+  export-subscriptions.mjs  one-time export from Base44 → JSON              [Step 17]
+  migrate-subscriptions.mjs dry-run / apply / reconcile → Supabase (staging) [Step 17: SubscriptionPlan + BusinessSubscription]
   lib/
     mapping.mjs            PURE Base44→Supabase field mapping (fully unit-tested)
     config.mjs             env + the staging safety gate
@@ -53,6 +55,8 @@ scripts/migration/
     reconcile-verification.mjs  read-only: preserved-id / subject / dangling-object / one-open-request checks (Step 14C)
     bookings.mjs               Booking plan + engine (Step 16; resolves venue/event/staff, date↔booking_date, created_by_id→customer_id, generates a missing reference, preserves the Base44 UUID)
     reconcile-bookings.mjs     read-only: preserved-id / venue / field / unique-reference checks (Step 16)
+    subscriptions.mjs          plan upsert-by-code + BusinessSubscription plan + engine (Step 17; business_user_id → business_id, plan_code → plan_id, one per business)
+    reconcile-subscriptions.mjs  read-only: catalog field-level + preserved-id / plan / field / one-per-business checks (Step 17)
   __tests__/                npm run test:migration
 ```
 
@@ -771,7 +775,48 @@ create path is `owns_venue(venue_id)`.
 
 ---
 
-## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12 / 13 / 14B / 14C / 16)
+## Step 17 — Subscriptions migration (staging only)
+
+`export-subscriptions.mjs` (Base44 admin token → `staging-subscriptions.json`,
+shape `{ plans, subscriptions }`), then `migrate-subscriptions.mjs --file
+staging-subscriptions.json [--apply] [--limit N]`.
+
+- **`SubscriptionPlan` → `subscription_plans`**: upsert keyed on `code` (unique).
+  A fresh insert preserves the Base44 id (v4 UUID); an existing row (matched on
+  `code`, the seed's plans included) keeps its id and only drifting fields update.
+- **`BusinessSubscription` → `business_subscriptions`**:
+  - `business_user_id` → Step-5 auth id → the owner's `business_owner` business
+    (`business_members`). Unresolved user → `skipped(user-unresolved)`; resolved
+    user with NO owned business → `skipped(no-business)` (run Step 7 / 14B first —
+    never fabricated).
+  - `plan_code` → the migrated catalog row (`plan_id` is NOT NULL + restrict);
+    unknown → `skipped(plan-unresolved)`.
+  - the Base44 `BusinessSubscription.id` (v4 UUID) is reused.
+  - `venue_id` / `venue_name` are **dropped** (no column, no consumer).
+  - **one subscription per business** — newest-first, later rows →
+    `skipped(superseded)`.
+- `MIGRATION_TARGET ∈ {local,staging}` gate. Idempotent (timestamptz compared by
+  instant, `billing_history` by value). `reconcile-subscriptions.mjs` (read-only):
+  catalog field-level by `code`; subs preserved-id / plan-by-code / field-level /
+  one-per-business.
+
+```bash
+# dry run (reconcile shows plans FAIL until --apply, subs PASS)
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-subscriptions.mjs --file staging-subscriptions.json
+
+# apply
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-subscriptions.mjs --file staging-subscriptions.json --apply
+```
+
+The `subscriptions` provider stays behind `VITE_BACKEND_subscriptions` (unset in
+production); it needs `businesses` on Supabase (the `business_user_id → business_id`
+bridge). No Edge Function.
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12 / 13 / 14B / 14C / 16 / 17)
 
 - [ ] Staging migration reconciled clean and a sample of users completed the
       "set your new password" flow and logged in.

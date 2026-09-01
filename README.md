@@ -9,8 +9,9 @@ question it answers: **what is happening tonight?**
 - **Source of truth:** this private GitHub repository
 
 The app is mid-migration from Base44 to Supabase, one domain at a time, behind a
-provider seam (`src/services/*`). Base44 stays the default backend until every
-domain is verified on Supabase and explicitly cut over. See
+provider seam (`src/services/*`). Every domain now has a Supabase provider (the
+last, `tonight`, landed in Step 19), but Base44 stays the default backend until
+each domain is verified on Supabase and explicitly cut over. See
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full picture: the service
 seam, the Supabase schema, the security model, the Base44 exit plan, the testing
 requirements, and the production-cutover rules.
@@ -58,6 +59,7 @@ Run it locally before finishing a change:
 | `npm run test:bookings` | yes |
 | `npm run test:subscriptions` | yes |
 | `npm run test:promotions` | yes |
+| `npm run test:tonight` | yes (Edge Runtime) |
 | `npm run test:functions` | yes (Edge Runtime) |
 | `npm run test:migration` | yes |
 | `npx supabase db lint` | yes |

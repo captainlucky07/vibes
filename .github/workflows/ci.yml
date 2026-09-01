@@ -146,6 +146,9 @@ jobs:
       - name: Promotions domain suite
         run: npm run test:promotions
 
+      - name: Tonight domain suite
+        run: npm run test:tonight
+
       - name: Edge Function suite
         run: npm run test:functions
 

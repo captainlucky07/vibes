@@ -863,7 +863,20 @@ inserts a campaign under `campaigns_insert` and admins review via `campaigns_upd
 
 ---
 
-## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12 / 13 / 14B / 14C / 16 / 17 / 18)
+## Step 19 — Tonight domain (NO migration)
+
+`tonight` has **no table, no entity, and no data**, so there is no export, no
+migration script, and no reconciliation here. `tonight/supabase.ts` is pure
+orchestration: it composes the already-migrated `venues` / `events` (+
+`event_artists`) / `artists` / `posts` / `checkins` providers with the same six
+`Promise.all` queries the Base44 path runs. The feed is only as migrated as those
+five source domains — migrate them (and their data) first. Ranking
+(`src/lib/tonight.js`) is client-side and unchanged. Provider tests:
+`npm run test:tonight`. Flag: `VITE_BACKEND_tonight` (unset in production).
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12 / 13 / 14B / 14C / 16 / 17 / 18 / 19)
 
 - [ ] Staging migration reconciled clean and a sample of users completed the
       "set your new password" flow and logged in.

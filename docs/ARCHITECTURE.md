@@ -86,10 +86,14 @@ Each domain folder has four files:
 follows, reviews, checkins, rewards, businesses, subscriptions, promotions,
 bookings, storage, verification`.
 
-`tonight` is a cross-domain aggregator: it currently reads Base44 entities
-directly rather than going through `services.venues` / `services.events`, so it
-gets its own cutover once its source domains are migrated (ideally as a single
-Supabase RPC returning ranked rails).
+`tonight` is a cross-domain aggregator with no table and no data of its own.
+Its Supabase provider (`tonight/supabase.ts`, Step 19) is pure orchestration: it
+composes the already-migrated sibling providers (`venues`, `events` (+
+`event_artists`), `artists`, `posts`, `checkins`) with the same six `Promise.all`
+queries the Base44 path uses (same order tokens, same limits, same `where`), and
+each sibling maps its rows + enforces its own RLS. The ranking
+(`src/lib/tonight.js`) stays 100% client-side and unchanged. A server-side
+ranked-rails RPC remains a possible Phase 2 optimisation.
 
 **Rules:**
 
@@ -297,10 +301,10 @@ creates **no** row.
 
 | Migrated to Supabase (staging) | Still on Base44 |
 | --- | --- |
-| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards`, `storage`, `businesses`, `verification`, `bookings`, `subscriptions`, `promotions` | `tonight` |
+| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards`, `storage`, `businesses`, `verification`, `bookings`, `subscriptions`, `promotions`, `tonight` | — (all domains migrated) |
 
 Staging build sets
-`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards/storage/businesses/verification/bookings/subscriptions/promotions=supabase`.
+`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards/storage/businesses/verification/bookings/subscriptions/promotions/tonight=supabase`.
 `bookings` depends only on `venues` (+ `events` / `staff`); the sole live create
 path is a venue owner (`BizBookings.jsx`), covered by `owns_venue` — no Edge
 Function. Base44's denormalised `venue_name` / `event_name` / `venue_owner_id` are
@@ -319,6 +323,13 @@ admin write) + `campaigns` (private to business members + admins). Base44
 to `draft` / `pending_payment`. The legacy Base44 `Promotion` (venue-offers
 "Offers" tab) has no Supabase table — `listPromotions()` returns `[]` (deferred
 to Phase 2). No Edge Function.
+`tonight` (Step 19 — final domain) has no table, no data, no migration tooling.
+`tonight/supabase.ts` composes the five migrated source providers (`venues`,
+`events` (+ `event_artists`), `artists`, `posts`, `checkins`) with the identical
+six queries the Base44 path runs; each sibling maps its rows and enforces its own
+RLS, so no private business / campaign / budget data can reach the feed. Ranking
+(`src/lib/tonight.js`) stays client-side and unchanged; `Home.jsx` is unchanged.
+No schema change, no RPC, no Edge Function, no service-role use.
 `verification` needs `storage` + `businesses` on Supabase too (private uploads +
 the `application_id` bridge).
 `businesses` = the `BusinessApplication` CRUD; the `businesses` / `business_members`
@@ -384,7 +395,14 @@ a fixed list — re-check before each step):
    business + product, skips (never fabricates) an unresolved user/business. The
    legacy `Promotion` is deferred to Phase 2 — `listPromotions()` returns `[]`
    (no table, no migration, no React change — D1 = D).
-11. `tonight` — last; ideally becomes a server-side ranked-rails RPC.
+11. ~~`tonight`~~ — **done (Step 19 — final domain)**: `tonight/supabase.ts` is
+   pure orchestration — it composes the five migrated source providers (`venues`,
+   `events` (+ `event_artists`), `artists`, `posts`, `checkins`) with the same six
+   `Promise.all` queries the Base44 path runs (same order tokens, limits, `where`).
+   No table, no data, no migration tooling, no RPC, no Edge Function, no schema
+   change. Each sibling maps its rows + enforces its own RLS. The ranking
+   (`src/lib/tonight.js`) and `Home.jsx` are unchanged. A server-side ranked-rails
+   RPC stays a possible Phase 2 optimisation.
 12. admin surfaces — re-verify each flow after its domain moves.
 
 Known schema gaps to resolve **before** the affected step (do not create a
@@ -626,6 +644,29 @@ migration for these without sign-off):
     empty state (nothing ever created a `Promotion`).
   - An unresolved user / business → `skipped(...)` and reported, never
     fabricated. Unresolved `venue_id` / `event_id` / `product_code` → null + note.
+- **Step 19 (tonight) — FINAL domain, NO migration, NO schema change:**
+  - **Architecture E (hybrid provider).** `tonight` has no table, no entity, no
+    data. `tonight/supabase.ts` composes the five already-migrated source
+    providers — `venues.listVenues`, `events.listEvents`, `events.listEventArtists`,
+    `artists.listArtists`, `posts.listPosts`, `checkins.listCheckIns` — with the
+    exact six `Promise.all` queries the Base44 path runs (same order tokens
+    `-vibe_score` / `-start_time` / `-created_date` / `-follower_count`, same
+    limits `60/80/120/40/24/100`, same `where {status:'active'}` on posts).
+    Precedent: `businesses/supabase.ts` importing `../storage/supabase`.
+  - **No new query surface.** No direct table access, no RPC, no Edge Function,
+    no `getSupabase()` / service-role use in the provider — only sibling calls.
+  - **Ranking is untouched.** `src/lib/tonight.js` (`rankTonight`,
+    `lifecycleStatus`, `isTonightEvent`, `trendingScore`, `RANKING_WEIGHTS`,
+    `DEFAULT_TIMEZONE = 'Africa/Johannesburg'`) stays 100% client-side and byte
+    unchanged; its regression tests (`src/lib/tonight.test.js`) are unchanged.
+    `Home.jsx` (the sole `getTonightFeed` consumer) is unchanged.
+  - **RLS inherited.** Every source list is filtered by its own domain's SELECT
+    policy (`venues` / `artists` / `event_artists` / `check_ins` = `using (true)`;
+    `events` = published-or-owner; `posts` = active-or-author), so no private
+    business / campaign / budget / draft data can reach the feed. Verified by a
+    provider test (an owner's draft event is absent from a stranger's feed).
+  - **`params.city`** is accepted (forward-compat with a future server-ranked
+    API) but unused — `Home.jsx` still filters by city itself, identical to Base44.
 
 ---
 
@@ -723,6 +764,7 @@ implementation changed; do not weaken a test to get green.
 | Bookings | `npm run test:bookings` | local Supabase stack |
 | Subscriptions | `npm run test:subscriptions` | local Supabase stack |
 | Promotions | `npm run test:promotions` | local Supabase stack |
+| Tonight | `npm run test:tonight` | local stack + Edge Runtime |
 | Edge Functions | `npm run test:functions` | local stack + Edge Runtime |
 | Migration tooling | `npm run test:migration` | local Supabase stack |
 | DB lint | `npx supabase db lint` | local Supabase stack |

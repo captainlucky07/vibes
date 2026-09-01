@@ -20,6 +20,8 @@ scripts/migration/
   migrate-business-applications.mjs dry-run / apply / reconcile → Supabase (staging)  [Step 14B: BusinessApplication → businesses + business_applications]
   export-verification.mjs   one-time export from Base44 → JSON              [Step 14C]
   migrate-verification.mjs  dry-run / apply / reconcile → Supabase (staging) [Step 14C: VerificationDocument → verification_requests + verification_documents + private files]
+  export-bookings.mjs       one-time export from Base44 → JSON              [Step 16]
+  migrate-bookings.mjs      dry-run / apply / reconcile → Supabase (staging) [Step 16: Booking → bookings]
   lib/
     mapping.mjs            PURE Base44→Supabase field mapping (fully unit-tested)
     config.mjs             env + the staging safety gate
@@ -49,6 +51,8 @@ scripts/migration/
     reconcile-business-applications.mjs   read-only: preserved-id / field / one-open-app-per-business checks (Step 14B)
     verification.mjs            VerificationDocument plan + engine (Step 14C; resolves application→business subject, get-or-creates the request, fetches + re-homes the private file, preserves the Base44 UUID)
     reconcile-verification.mjs  read-only: preserved-id / subject / dangling-object / one-open-request checks (Step 14C)
+    bookings.mjs               Booking plan + engine (Step 16; resolves venue/event/staff, date↔booking_date, created_by_id→customer_id, generates a missing reference, preserves the Base44 UUID)
+    reconcile-bookings.mjs     read-only: preserved-id / venue / field / unique-reference checks (Step 16)
   __tests__/                npm run test:migration
 ```
 
@@ -728,7 +732,46 @@ Function.
 
 ---
 
-## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12 / 13 / 14B / 14C)
+## Step 16 — Bookings migration (staging only)
+
+`export-bookings.mjs` (Base44 admin token → `staging-bookings.json`), then
+`migrate-bookings.mjs --file staging-bookings.json [--apply] [--limit N]`.
+
+One Base44 `Booking` → one `public.bookings` row (0011), close to 1:1:
+
+- the Base44 `Booking.id` (v4 UUID) is **reused** as `bookings.id`.
+- `venue_id` resolves against migrated venues — NOT NULL + `on delete restrict`,
+  so an unresolved venue is `skipped(venue-unresolved)`, never fabricated.
+- `date` → `booking_date` (NOT NULL — a missing date is `skipped(missing-date)`);
+  `time` → `booking_time` (canonical `HH:MM:SS`).
+- `event_id` / `preferred_staff_id` → migrated row or null + note (`set null`).
+- `created_by_id` → `customer_id` (null if unresolved) — mirrors Base44's
+  `created_by_id` read grant onto `bookings_select`'s `customer_id = auth.uid()`.
+- `venue_name` / `event_name` / `venue_owner_id` are **dropped** (no column, no
+  consumer; the provider re-derives the names via embeds).
+- `reference` (NOT NULL, unique): a `VB-MIG-…` reference fills a missing one; a
+  unique collision on apply regenerates and retries.
+- `MIGRATION_TARGET ∈ {local,staging}` gate. Idempotent (preserved id → match).
+- `reconcile-bookings.mjs` (read-only): preserved-id, venue, field-level, and
+  **`reference` uniqueness across all bookings** (a hard failure).
+
+```bash
+# dry run
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-bookings.mjs --file staging-bookings.json
+
+# apply
+MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
+  node scripts/migration/migrate-bookings.mjs --file staging-bookings.json --apply
+```
+
+The `bookings` provider stays behind `VITE_BACKEND_bookings` (unset in
+production); it needs `venues` on Supabase. No Edge Function — the venue owner's
+create path is `owns_venue(venue_id)`.
+
+---
+
+## Production checklist (DO NOT EXECUTE in Step 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12 / 13 / 14B / 14C / 16)
 
 - [ ] Staging migration reconciled clean and a sample of users completed the
       "set your new password" flow and logged in.

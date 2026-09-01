@@ -566,3 +566,4 @@ async function loadIdColumn(admin, table, extra) {
 }
 export const loadEventIds = (admin) => loadIdColumn(admin, 'events');
 export const loadArtistIds = (admin) => loadIdColumn(admin, 'artists', 'artist');
+export const loadStaffProfileIds = (admin) => loadIdColumn(admin, 'staff_profiles');

@@ -72,6 +72,7 @@ npm run test:rewards
 npm run test:storage
 npm run test:businesses
 npm run test:verification
+npm run test:bookings
 npm run test:functions
 npm run test:migration
 npx supabase db lint

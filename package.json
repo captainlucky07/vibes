@@ -26,6 +26,7 @@
     "test:storage": "vitest run --config vitest.storage.config.ts",
     "test:businesses": "vitest run --config vitest.businesses.config.ts",
     "test:verification": "vitest run --config vitest.verification.config.ts",
+    "test:bookings": "vitest run --config vitest.bookings.config.ts",
     "test:functions": "vitest run --config vitest.functions.config.ts",
     "test:migration": "vitest run --config vitest.migration.config.ts"
   },

@@ -297,10 +297,14 @@ creates **no** row.
 
 | Migrated to Supabase (staging) | Still on Base44 |
 | --- | --- |
-| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards`, `storage`, `businesses`, `verification` | everything else |
+| `auth`, `profiles`, `venues`, `events` (+ `event_artists`), `artists`, `follows`, `reviews`, `posts` (+ `likes`), `comments`, `checkins`, `rewards`, `storage`, `businesses`, `verification`, `bookings` | `subscriptions`, `promotions`, `tonight` |
 
 Staging build sets
-`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards/storage/businesses/verification=supabase`.
+`VITE_BACKEND_auth/profiles/venues/events/artists/follows/reviews/posts/comments/checkins/rewards/storage/businesses/verification/bookings=supabase`.
+`bookings` depends only on `venues` (+ `events` / `staff`); the sole live create
+path is a venue owner (`BizBookings.jsx`), covered by `owns_venue` — no Edge
+Function. Base44's denormalised `venue_name` / `event_name` / `venue_owner_id` are
+dropped (re-derived via embeds on read); `date`/`time` ↔ `booking_date`/`booking_time`.
 `verification` needs `storage` + `businesses` on Supabase too (private uploads +
 the `application_id` bridge).
 `businesses` = the `BusinessApplication` CRUD; the `businesses` / `business_members`
@@ -342,10 +346,19 @@ a fixed list — re-check before each step):
    `verification_requests.application_id` so a document round-trips to its Base44
    `application_id`. `migrate-verification.mjs` fetches each private Base44 file
    via a signed URL and re-homes it; a failed download creates no row.
-8. `subscriptions` / `promotions` / `bookings` — commerce (`0011`).
-9. `tonight` — last; ideally becomes a server-side ranked-rails RPC.
-10. admin surfaces — re-verify each flow after its domain moves.
-9. admin surfaces — re-verify each flow after its domain moves.
+8. ~~`bookings`~~ — **done (Step 16)**: `bookings/supabase.ts` (list/create/update,
+   direct RLS'd — `owns_venue(venue_id)` covers the venue-owner create path, no
+   Edge Function). `date`↔`booking_date`, `time`↔`booking_time`; denormalised
+   `venue_name`/`event_name`/`venue_owner_id` dropped. `migrate-bookings.mjs`
+   preserves the Base44 `Booking.id`, skips an unresolved venue (NOT NULL +
+   restrict), nulls an unresolved event/staff, maps `created_by_id → customer_id`,
+   generates a `reference` when absent.
+9. `subscriptions` / `promotions` — commerce (`0011`). `subscriptions` needs a
+   `business_user_id → business_id` bridge (via `business_members`). `promotions`
+   is BLOCKED on a decision for the legacy `Promotion` surface (no Supabase
+   table; `VenueProfile.jsx` reads it).
+10. `tonight` — last; ideally becomes a server-side ranked-rails RPC.
+11. admin surfaces — re-verify each flow after its domain moves.
 
 Known schema gaps to resolve **before** the affected step (do not create a
 migration for these without sign-off):
@@ -525,6 +538,24 @@ migration for these without sign-off):
     column shape (no consumer reads it) — left unchanged.
   - **No React component changed.** `DocUpload.jsx` / `Verification.jsx` /
     `AdminBusinessApps.jsx` consume the same Base44-shaped provider return.
+- **Step 16 (bookings) — decisions carried, NO new migration:**
+  - **No Edge Function.** `bookings_insert` = `is_admin() OR owns_venue(venue_id)
+    OR customer_id = auth.uid()`. The only live create path is a venue owner
+    (`BizBookings.jsx`), covered by `owns_venue` (true for any `business_member`).
+    `bookings` has no privileged column and no guard trigger.
+  - **Base44 `Booking.id` preserved** as `bookings.id`.
+  - **`date` ↔ `booking_date`, `time` ↔ `booking_time`** (`HH:MM:SS` normalised
+    to `HH:MM` on read). **Dropped** (no Supabase column, no consumer):
+    `venue_name`, `event_name`, `venue_owner_id`; `venue_name` / `event_name` are
+    re-derived from `venues(name)` / `events(title)` embeds on read.
+  - **`customer_id`** is not a Base44 field. The client provider never sets it
+    (whitelist omits it) and never surfaces it. The migration sets it from the
+    Base44 `created_by_id` — mirroring Base44's `created_by_id` read grant onto
+    `bookings_select`'s `customer_id = auth.uid()` clause. NULL if unresolved.
+  - **`reference`** (NOT NULL, unique): a generated `VB-MIG-…` reference fills a
+    missing one; a unique collision on apply regenerates and retries.
+  - An unresolved `venue_id` → `skipped(venue-unresolved)` (NOT NULL + restrict —
+    never fabricated). Unresolved `event_id` / `preferred_staff_id` → null + note.
 
 ---
 
@@ -619,6 +650,7 @@ implementation changed; do not weaken a test to get green.
 | Storage | `npm run test:storage` | local stack (storage service) |
 | Businesses (BusinessApplication) | `npm run test:businesses` | local stack + Edge Runtime |
 | Verification | `npm run test:verification` | local stack + Edge Runtime |
+| Bookings | `npm run test:bookings` | local Supabase stack |
 | Edge Functions | `npm run test:functions` | local stack + Edge Runtime |
 | Migration tooling | `npm run test:migration` | local Supabase stack |
 | DB lint | `npx supabase db lint` | local Supabase stack |

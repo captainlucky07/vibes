@@ -32,8 +32,15 @@ than a guess.
 | Data migration | staging-only tooling | guarded `MIGRATION_TARGET=production` path (**to be built**) |
 
 **Environments:** `local` (developer stack) → `staging` (a real hosted Supabase
-project + a Vercel preview) → `production`. The migration tooling recognises
+project + a Vercel deploy) → `production`. The migration tooling recognises
 `local` and `staging` today; `production` is added by §D.
+
+**Do staging first.** [`docs/STAGING-SETUP.md`](STAGING-SETUP.md) is the
+repeatable procedure for the `staging` environment — the same steps as §A–§C
+here, but against a **staging** Supabase project and Vercel deploy. Staging is
+where every cutover batch and the production migration path are proven before
+production exists. The repository additions staging needs (`vercel.json`, the
+`.env.example` client/server split) are already committed.
 
 **Dependency between this doc and the runbook:** every item in §A–§D must be
 `DONE` before `CUTOVER-RUNBOOK.md` Batch 1. §D specifically must be built and

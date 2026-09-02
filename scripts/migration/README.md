@@ -9,11 +9,17 @@ scripts/migration/
   export-users.mjs        one-time export from Base44  → JSON
   migrate-users.mjs       dry-run / apply / reconcile  → Supabase (staging)  [Step 5: auth.users]
   migrate-profiles.mjs    dry-run / apply / reconcile  → Supabase (staging)  [Step 6: profiles]
+  export-venues.mjs       one-time export from Base44  → JSON                [Step 7 / 22]
   migrate-venues.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 7: venues]
+  export-events.mjs       one-time export from Base44  → JSON                [Step 8 / 22]
   migrate-events.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 8: events]
+  export-artists.mjs      one-time export from Base44  → JSON                [Step 9 / 22]
   migrate-artists.mjs     dry-run / apply / reconcile  → Supabase (staging)  [Step 9: artists + event_artists]
+  export-social.mjs       one-time export from Base44  → JSON                [Step 10 / 22]
   migrate-social.mjs      dry-run / apply / reconcile  → Supabase (staging)  [Step 10: follows + reviews]
+  export-content.mjs      one-time export from Base44  → JSON                [Step 11 / 22]
   migrate-content.mjs     dry-run / apply / reconcile  → Supabase (staging)  [Step 11: posts + comments + likes]
+  export-engagement.mjs   one-time export from Base44  → JSON                [Step 12 / 22]
   migrate-engagement.mjs  dry-run / apply / reconcile  → Supabase (staging)  [Step 12: check-ins (+ reward invariants)]
   migrate-storage.mjs     dry-run / apply / reconcile  → Supabase (staging)  [Step 13: media URLs → the `media` bucket]
   export-business-applications.mjs  one-time export from Base44 → JSON       [Step 14B]
@@ -33,6 +39,9 @@ scripts/migration/
     migrate.mjs             idempotent per-user engine (Step 5)
     reconcile.mjs           post-migration checks (Step 5)
     profiles.mjs            profiles-only plan + engine (Step 6, reuses mapping.mjs)
+    export-base44.mjs       shared exporter plumbing (Step 22): parseArgs / pullAll /
+                            pick / summarize / assertNotProduction — used by the 6
+                            Step-7..12 exporters (the older exporters inline it)
     reconcile-profiles.mjs   profiles field-level reconciliation (Step 6, read-only)
     venues.mjs              venues plan + engine (Step 7; synthesizes businesses + membership)
     reconcile-venues.mjs     venues field-level reconciliation (Step 7, read-only)
@@ -250,6 +259,10 @@ client INSERT; `venues.business_id` is NOT NULL). Nothing else about the
 businesses domain is migrated.
 
 ```bash
+# export (Base44 `Venue` → JSON array; run once, eyeball)
+BASE44_APP_ID=<id> BASE44_ADMIN_TOKEN=<token> \
+  node scripts/migration/export-venues.mjs --out staging-venues.json
+
 # dry run (pre-flight only — reconcile always shows FAIL until --apply)
 MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
   node scripts/migration/migrate-venues.mjs --file staging-venues.json
@@ -292,6 +305,10 @@ resolves each event's Base44 `venue_id` to the already-migrated Supabase venue
 (Step 7 preserved venue UUIDs) and `promoter_id` to the Step-5 auth id.
 
 ```bash
+# export (Base44 `Event` → JSON array; CommunityEvent stays on Base44)
+BASE44_APP_ID=<id> BASE44_ADMIN_TOKEN=<token> \
+  node scripts/migration/export-events.mjs --out staging-events.json
+
 MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
   node scripts/migration/migrate-events.mjs --file staging-events.json [--apply]
 ```
@@ -348,6 +365,8 @@ MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
 
 ## Step 9 — Artists domain (staging read cutover)
 
+`export-artists.mjs --out staging-artists.json` (Base44 `Artist` /
+`PromoterProfile` / `StaffProfile` / `EventArtist`), then
 `migrate-artists.mjs --file <artists.json> [--apply]`. The export file is a JSON
 object with any of `{ artists, promoters, staff, eventArtists }` array keys.
 Prereqs: Step 5 (users), Step 7 (venues), Step 8 (events).
@@ -411,6 +430,7 @@ Prereqs: Step 5 (users), Step 7 (venues), Step 8 (events).
 
 ## Step 10 — Follows + Reviews domains (staging read cutover)
 
+`export-social.mjs --out staging-social.json` (Base44 `Follow` / `Review`), then
 `migrate-social.mjs --file <social.json> [--apply]`. The export file is a JSON
 object: `{ "follows": [...], "reviews": [...] }`. Prereqs: Steps 5, 7, 8, 9.
 **No Edge Function** — the direct RLS'd providers are sufficient.
@@ -477,10 +497,11 @@ object: `{ "follows": [...], "reviews": [...] }`. Prereqs: Steps 5, 7, 8, 9.
 
 ## Step 11 — Posts + Comments + Likes domains (staging read cutover)
 
-`migrate-content.mjs --file <content.json> [--apply]`. The export file is a JSON
-object: `{ "posts": [...], "comments": [...], "likes": [...] }`. Prereqs: Steps
-5, 7, 8. Order: posts -> comments (needs posts) -> likes (needs posts).
-**No Edge Function.** Likes are part of the `posts` domain seam.
+`export-content.mjs --out staging-content.json` (Base44 `Post` / `Comment` /
+`Like`), then `migrate-content.mjs --file <content.json> [--apply]`. The export
+file is a JSON object: `{ "posts": [...], "comments": [...], "likes": [...] }`.
+Prereqs: Steps 5, 7, 8. Order: posts -> comments (needs posts) -> likes (needs
+posts). **No Edge Function.** Likes are part of the `posts` domain seam.
 
 ### Posts -> `public.posts`
 
@@ -537,8 +558,10 @@ object: `{ "posts": [...], "comments": [...], "likes": [...] }`. Prereqs: Steps
 
 ## Step 12 — Check-ins + Rewards domains (staging read cutover)
 
-`migrate-engagement.mjs --file <engagement.json> [--apply]`. The export file is a
-JSON object: `{ "checkIns": [...], "rewards": [...] }`. Prereqs: Steps 5, 7, 8.
+`export-engagement.mjs --out staging-engagement.json` (Base44 `CheckIn` /
+`RewardTransaction`), then `migrate-engagement.mjs --file <engagement.json>
+[--apply]`. The export file is a JSON object:
+`{ "checkIns": [...], "rewards": [...] }`. Prereqs: Steps 5, 7, 8.
 
 ### Check-ins → `public.check_ins` (facts only)
 

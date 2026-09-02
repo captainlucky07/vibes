@@ -12,9 +12,13 @@ dist-ssr
 .env.*
 !.env.example
 
-# Phase 1 Step 5 — user-migration artifacts (contain real user data / secrets)
-/staging-users.json
-/production-users.json
+# Phase 1 — Base44 export / migration artifacts (contain real user data)
+# Covers every `export-*.mjs --out` default and any hand-named export file,
+# whether written at the repo root or under scripts/migration/.
+/staging-*.json
+/production-*.json
+staging-*.json
+production-*.json
 scripts/migration/*.json
 scripts/migration/**/mapping.json
 .env.migration

@@ -46,7 +46,7 @@
 | 4 | `VITE_BACKEND_*` flags | 18 domains defined in `src/services/_backend.ts`; **all unset** (no `.env*` file sets any) |
 | 5 | `DEFAULT_PROVIDER` | `'base44'` (`src/services/_backend.ts:38`) — unchanged |
 | 6 | Supabase config | `supabase/config.toml` (`project_id = "vibes"`, PG 17); `migrations/` `0001–0019`; `functions/` (9 + `_shared`); `seed.sql` (catalog only); `tests/rls/` |
-| 7 | Migration tooling | `scripts/migration/` — 20 `migrate-*` / `export-*` scripts + `lib/`. `MIGRATION_TARGET ∈ {local, staging}` hard gate in `lib/config.mjs`. 6 exporters exist (users, bookings, business-applications, promotions, subscriptions, verification); 6 missing (venues, events, artists, social, content, engagement) |
+| 7 | Migration tooling | `scripts/migration/` — `migrate-*` / `export-*` scripts + `lib/`. `MIGRATION_TARGET ∈ {local, staging}` hard gate in `lib/config.mjs`. **All 12 exporters now exist** — `venues`, `events`, `artists`, `social`, `content`, `engagement` added in Step 22 (`lib/export-base44.mjs` + `__tests__/exporters.test.mjs`, 32 tests); the exporters also refuse `MIGRATION_TARGET=production`. |
 | 8 | Edge Functions | 9: `updateMyProfile`, `deactivateMyAccount`, `createVenue`, `respondEventArtist`, `respondStaffAssociation`, `awardCheckInCoins`, `viewVerificationDoc`, `createBusinessApplication`, `submitVerificationDocument`. All `verify_jwt = false` (self-verify). |
 | 9 | Storage buckets | 3, defined by `INSERT` in `migrations/0018_storage.sql`: `uploads` (public), `media` (public, service-write-only), `verification` (private) |
 | 10 | Auth config | `config.toml [auth]`: local `site_url = http://127.0.0.1:3000`, localhost redirect URLs, `enable_confirmations = false`, `minimum_password_length = 6`, `[auth.external.google] enabled = false` (reads `env(SUPABASE_AUTH_GOOGLE_*)`), no SMTP (local mailpit) |
@@ -593,21 +593,65 @@ credentials. In order:
 5. **Google OAuth:** staging Google client + Supabase provider config (§7.2).
 6. **GitHub (optional, later):** create a private repo, push, connect Vercel
    (§5).
-7. **Run the 26-point verification matrix** (§12); log every result.
+7. **Load staging data** — with `BASE44_APP_ID` + `BASE44_ADMIN_TOKEN` (read-only
+   admin session), run each exporter then its migrate step in dependency order
+   (§13.1). `MIGRATION_TARGET=staging` only.
+8. **Run the 26-point verification matrix** (§12); log every result.
 
-The repository side (`vercel.json`, `.env.example`, this doc, CI) is done —
-nothing else needs to be committed to make staging reproducible.
+The repository side (`vercel.json`, `.env.example`, all 12 exporters, this doc,
+CI) is done — nothing else needs to be committed to make staging reproducible.
+
+### 13.1 Staging data migration order
+
+Per [`docs/CUTOVER-RUNBOOK.md`](CUTOVER-RUNBOOK.md) §2. Each domain: `export-*`
+(Base44 → JSON), then `migrate-*.mjs --file` (dry-run, resolve every flagged
+skip, then `--apply`), then the reconcile is printed inline. Every command runs
+with `MIGRATION_TARGET=staging` (or `local`); `production` is refused by both the
+exporter and `lib/config.mjs`.
+
+```bash
+export MIGRATION_TARGET=staging
+export SUPABASE_URL=https://<staging-ref>.supabase.co
+export SUPABASE_SERVICE_ROLE_KEY=<staging service role key>   # server-only
+export BASE44_APP_ID=<id> BASE44_ADMIN_TOKEN=<admin session token>
+
+# 1. users + profiles
+node scripts/migration/export-users.mjs        --out staging-users.json
+node scripts/migration/migrate-users.mjs       --file staging-users.json --apply
+node scripts/migration/migrate-profiles.mjs    --file staging-users.json --apply
+# 2. storage — after Steps 3–7 write the media path columns (re-run then)
+# 3. venues + businesses
+node scripts/migration/export-venues.mjs                 --out staging-venues.json
+node scripts/migration/export-business-applications.mjs  --out staging-business-applications.json
+node scripts/migration/migrate-venues.mjs               --file staging-venues.json --apply
+node scripts/migration/migrate-business-applications.mjs --file staging-business-applications.json --apply
+# 4. events        5. artists        6. social + content        7. checkins + rewards
+node scripts/migration/export-events.mjs      --out staging-events.json
+node scripts/migration/migrate-events.mjs     --file staging-events.json --apply
+node scripts/migration/export-artists.mjs     --out staging-artists.json
+node scripts/migration/migrate-artists.mjs    --file staging-artists.json --apply
+node scripts/migration/export-social.mjs      --out staging-social.json
+node scripts/migration/migrate-social.mjs     --file staging-social.json --apply
+node scripts/migration/export-content.mjs     --out staging-content.json
+node scripts/migration/migrate-content.mjs    --file staging-content.json --apply
+node scripts/migration/export-engagement.mjs  --out staging-engagement.json
+node scripts/migration/migrate-engagement.mjs --file staging-engagement.json --apply
+# 8. media re-home + verification/bookings/subscriptions/promotions (see CUTOVER-RUNBOOK Batch 2 / 8)
+node scripts/migration/migrate-storage.mjs --apply
+```
+
+For each exporter record: source count, exported count, and from the migrate
+step — inserted / updated / skipped / unresolved-FK counts, errors, and the
+reconcile PASS/FAIL. All export output (`staging-*.json` / `production-*.json`
+at the repo root, and `scripts/migration/*.json`) is git-ignored.
 
 ---
 
 ## 14. Blockers / notes
 
-- **6 missing exporters** (`venues`, `events`, `artists`, `social`, `content`,
-  `engagement`) — needed to migrate *data* into staging for full testing.
-  Without them you can still deploy staging and test with a small amount of
-  hand-created data, but a realistic staging test needs the exporters
-  (Cutover-Runbook task **P2**). Not a blocker for standing the environment up;
-  a blocker for a data-complete staging test.
+- **~~6 missing exporters~~ — RESOLVED (Step 22).** All 12 exporters now exist;
+  a data-complete staging load is possible (§13.1). Running the exporters needs
+  a Base44 admin session token (`BASE44_ADMIN_TOKEN`) — a manual/operator input.
 - **No production Supabase project / no `MIGRATION_TARGET=production`** — correct
   and intentional; unchanged by this step.
 - **`config.toml` vs hosted project** — the file is local-stack config. All

@@ -338,10 +338,12 @@ Any gate failing → exit non-zero, write nothing, print exactly which gate fail
 ### D.3 Run sequence (per domain / batch)
 
 1. **`export --production`** → `production-<domain>.json` (gates 1–5).
-   For the 6 domains with no exporter (**runbook task P2**), build
-   `export-venues.mjs` / `export-events.mjs` / `export-artists.mjs` /
-   `export-social.mjs` / `export-content.mjs` / `export-engagement.mjs` mirroring
-   `export-bookings.mjs`.
+   All 12 exporters now exist — `export-venues.mjs` / `export-events.mjs` /
+   `export-artists.mjs` / `export-social.mjs` / `export-content.mjs` /
+   `export-engagement.mjs` landed in Step 22 (with `lib/export-base44.mjs` +
+   `__tests__/exporters.test.mjs`). The production path (P1) adds the
+   `--production` flag + gates to them; the staging form (`--out`, `--dry-run`,
+   Base44 creds only, refuses `MIGRATION_TARGET=production`) is unchanged.
 2. **Source export verification** — the export step prints a summary (row counts,
    id format check, unresolved-FK preview) and writes an **export manifest**
    (`production-<domain>.manifest.json`: source counts, sha256 of the file,
@@ -463,8 +465,8 @@ row-count/checksum proof.
 - [ ] `MIGRATION_TARGET=production` path built (§D), all 8 gates tested to refuse
       correctly, and a full staging dry-run/apply/reconcile/verify pass for at
       least one domain.
-- [ ] All 6 missing exporters (`venues`, `events`, `artists`, `social`,
-      `content`, `engagement`) written + tested.
+- [x] All 6 staging exporters (`venues`, `events`, `artists`, `social`,
+      `content`, `engagement`) written + tested — Step 22.
 - [ ] Runbook tasks P3–P8 merged (or explicitly deferred with sign-off).
 - [ ] Auth comms (P9) finalised; cutover week scheduled.
 - [ ] A full PITR / backup + restore drill completed on a scratch project.

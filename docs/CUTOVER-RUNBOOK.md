@@ -56,7 +56,7 @@ were done in Step 20.
 | # | Task | Why it blocks cutover | Batch it unblocks |
 |---|---|---|---|
 | P1 | Build the guarded `MIGRATION_TARGET=production` path in `scripts/migration/lib/config.mjs` + all `migrate-*.mjs` (design in PRODUCTION-SETUP §D) | No production data can be migrated at all | all |
-| P2 | Write `export-venues.mjs`, `export-events.mjs`, `export-artists.mjs`, `export-social.mjs`, `export-content.mjs`, `export-engagement.mjs` (mirror `export-bookings.mjs`) | 6 domains have a `migrate --file` step but no way to produce the file | 3, 4, 5, 6, 7 |
+| ~~P2~~ | **DONE (Step 22).** `export-venues.mjs`, `export-events.mjs`, `export-artists.mjs`, `export-social.mjs`, `export-content.mjs`, `export-engagement.mjs` + the shared `lib/export-base44.mjs` helper + `__tests__/exporters.test.mjs` (32 tests). Each guards `MIGRATION_TARGET=production` and refuses without Base44 creds; `--dry-run` supported; KEEP whitelist proven to cover every field the migrate mapper reads. | — | 3, 4, 5, 6, 7 |
 | P3 | `event.status` fix: switch `EventCard.jsx`, `Events.jsx`, `Discover.jsx` from `event.status === 'live'` to `isLiveNow(event)` from `src/lib/tonight.js`. **Do NOT synthesize a `status` column in the provider.** | Supabase `events` have no `status` field → LIVE badge + "Open now" filter silently no-op after Batch 4 | 4 |
 | P4 | Legacy `Promotion` / Offers-tab decision: run a production **row-count check** on the Base44 `Promotion` entity (`Promotions.list()` count). If 0 → remove the `VenueProfile.jsx` "Offers" tab as cleanup. If >0 → decide migrate-to-new-table vs. accept-the-loss. **Do not delete the UI blind.** | `promotions.listPromotions()` returns `[]` on Supabase; Offers tab goes permanently empty after Batch 8 | 8 |
 | P5 | Base44 SDK analytics: strip / disable the analytics init in `src/api/base44Client.js` for the production build so the independent deployment generates no Base44 analytics traffic or `/api/apps/<appId>/analytics/track/batch` 404 noise | Cosmetic + privacy; not a functional blocker | any (before public launch) |
@@ -423,8 +423,7 @@ COMMAND TO BE DEFINED DURING PRODUCTION-SETUP IMPLEMENTATION
 
 **Prerequisites**
 - Batches 1–2 enabled and soaked.
-- Task P2: `export-venues.mjs` written and merged.
-- `export-business-applications.mjs` exists (no P2 work needed for businesses).
+- `export-venues.mjs` and `export-business-applications.mjs` both exist (P2 done, Step 22).
 
 **Flags enabled after this batch:** `+ VITE_BACKEND_businesses`, `VITE_BACKEND_venues`
 
@@ -436,7 +435,7 @@ and business members must resolve by email).
 
 **Migration scripts (in order):**
 1. `export-business-applications.mjs` → `production-business-applications.json`;
-   `export-venues.mjs` (**P2**) → `production-venues.json`.
+   `export-venues.mjs` → `production-venues.json`.
 2. `migrate-venues.mjs --file production-venues.json` — lands `public.venues`
    **and** the synthesised minimal `businesses` + `business_members`
    (`business_owner`) each venue needs (`venues.business_id` is NOT NULL,
@@ -453,11 +452,11 @@ and business members must resolve by email).
 
 ```bash
 # EXPORT
-# STAGING (proven, businesses):
+# STAGING (both exporters exist):
 BASE44_APP_ID=<id> BASE44_ADMIN_TOKEN=<token> \
   node scripts/migration/export-business-applications.mjs --out staging-business-applications.json
-# STAGING (venues): NO EXPORTER EXISTS — staging used an ad-hoc dump.
-#   → build export-venues.mjs (task P2) mirroring export-bookings.mjs.
+BASE44_APP_ID=<id> BASE44_ADMIN_TOKEN=<token> \
+  node scripts/migration/export-venues.mjs --out staging-venues.json   # add --dry-run to preview
 # PRODUCTION (both):
 COMMAND TO BE DEFINED DURING PRODUCTION-SETUP IMPLEMENTATION
 
@@ -541,7 +540,7 @@ accept.
 
 **Prerequisites**
 - Batches 1–3 enabled and soaked.
-- Task **P2**: `export-events.mjs` written and merged.
+- `export-events.mjs` exists (Step 22).
 - Task **P3**: `event.status` → `isLiveNow()` fix merged (or the LIVE-badge
   regression on Discover/Events explicitly accepted for now).
 
@@ -555,7 +554,7 @@ accept.
 (venues — an event's `venue_id` must resolve to a migrated venue or the event is
 `skipped`).
 
-**Migration scripts:** `export-events.mjs` (**P2**) → `production-events.json`;
+**Migration scripts:** `export-events.mjs` → `production-events.json`;
 `migrate-events.mjs --file production-events.json`. Resolves `venue_id` to a
 migrated venue (skips + reports if the venue isn't migrated — never fabricates a
 venue), `promoter_id` to a Step-1 auth id; legacy `status:'cancelled'` →
@@ -569,8 +568,10 @@ venue), `promoter_id` to a Step-1 auth id; legacy `status:'cancelled'` →
 **Exact commands**
 
 ```bash
-# EXPORT — NO EXPORTER EXISTS. Build export-events.mjs (task P2).
-# STAGING (proven, migrate step):
+# EXPORT (exporter exists — Step 22):
+BASE44_APP_ID=<id> BASE44_ADMIN_TOKEN=<token> \
+  node scripts/migration/export-events.mjs --out staging-events.json
+# STAGING (migrate step):
 MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
   node scripts/migration/migrate-events.mjs --file staging-events.json          # dry run
 … node scripts/migration/migrate-events.mjs --file staging-events.json --apply  # apply
@@ -636,7 +637,7 @@ deploy.
 
 **Prerequisites**
 - Batches 1–4 enabled and soaked.
-- Task **P2**: `export-artists.mjs` written and merged.
+- `export-artists.mjs` exists (Step 22).
 
 **Flags enabled after this batch:** `+ VITE_BACKEND_artists` (also switches
 `promoter_profiles`, `staff_profiles`).
@@ -650,7 +651,7 @@ the artist rows they reference must exist, so if any lineup pointed at an
 unmigrated artist it was skipped in Batch 4 and should be re-reconciled after
 this batch).
 
-**Migration scripts:** `export-artists.mjs` (**P2**) → `production-artists.json`
+**Migration scripts:** `export-artists.mjs` → `production-artists.json`
 (object with any of `{ artists, promoters, staff, eventArtists }` keys);
 `migrate-artists.mjs --file production-artists.json`. `user_id` resolves to a
 Step-1 auth id; `unique(user_id)` enforced newest-first; unresolved venue on a
@@ -664,8 +665,10 @@ documented Step-9 follow-up, not part of cutover).
 **Exact commands**
 
 ```bash
-# EXPORT — NO EXPORTER EXISTS. Build export-artists.mjs (task P2).
-# STAGING (proven, migrate step):
+# EXPORT (exporter exists — Step 22; { artists, promoters, staff, eventArtists }):
+BASE44_APP_ID=<id> BASE44_ADMIN_TOKEN=<token> \
+  node scripts/migration/export-artists.mjs --out staging-artists.json
+# STAGING (migrate step):
 MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
   node scripts/migration/migrate-artists.mjs --file staging-artists.json          # dry run
 … node scripts/migration/migrate-artists.mjs --file staging-artists.json --apply  # apply
@@ -725,8 +728,7 @@ Supabase-only. A staff approval also moved `verification_status` — re-run
 
 **Prerequisites**
 - Batches 1–5 enabled and soaked.
-- Task **P2**: `export-social.mjs` (follows + reviews) and `export-content.mjs`
-  (posts + comments + likes) written and merged.
+- `export-social.mjs` and `export-content.mjs` exist (Step 22).
 
 **Flags enabled after this batch:** `+ VITE_BACKEND_follows`,
 `VITE_BACKEND_reviews`, `VITE_BACKEND_posts`, `VITE_BACKEND_comments`
@@ -739,8 +741,8 @@ Supabase-only. A staff approval also moved `verification_status` — re-run
 4 (events), 5 (artists) — every FK target.
 
 **Migration scripts (in order):**
-1. `export-social.mjs` (**P2**) → `production-social.json` `{ follows, reviews }`;
-   `export-content.mjs` (**P2**) → `production-content.json`
+1. `export-social.mjs` → `production-social.json` `{ follows, reviews }`;
+   `export-content.mjs` → `production-content.json`
    `{ posts, comments, likes }`.
 2. `migrate-social.mjs --file production-social.json` — follows: Base44 untyped
    `target_id` → typed FK column by `target_type`; reviews: `text`↔`body`,
@@ -756,8 +758,10 @@ then `migrate-storage.mjs --apply` + `reconcile-storage.mjs` to catch post media
 **Exact commands**
 
 ```bash
-# EXPORT — NO EXPORTERS EXIST. Build export-social.mjs + export-content.mjs (task P2).
-# STAGING (proven, migrate steps):
+# EXPORT (both exporters exist — Step 22):
+BASE44_APP_ID=<id> BASE44_ADMIN_TOKEN=<token> node scripts/migration/export-social.mjs  --out staging-social.json
+BASE44_APP_ID=<id> BASE44_ADMIN_TOKEN=<token> node scripts/migration/export-content.mjs --out staging-content.json
+# STAGING (migrate steps):
 MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
   node scripts/migration/migrate-social.mjs   --file staging-social.json            # dry run
 … node scripts/migration/migrate-social.mjs   --file staging-social.json   --apply  # apply
@@ -827,7 +831,7 @@ Post media uploaded in-window → orphaned Storage objects on rollback.
 
 **Prerequisites**
 - Batches 1–6 enabled and soaked.
-- Task **P2**: `export-engagement.mjs` (checkins + rewards) written and merged.
+- `export-engagement.mjs` exists (Step 22).
 - Task **P7**: `check_ins` lat/lng public-read restriction (migration `0020`,
   separately approved) merged and pushed to production — **before** this batch,
   so migrated coordinates are not exposed the moment check-ins go live.
@@ -843,7 +847,7 @@ Post media uploaded in-window → orphaned Storage objects on rollback.
 `profiles.coin_balance` / opening ledger already landed in Batch 1's user
 migration), 3 (venues), 4 (events).
 
-**Migration scripts:** `export-engagement.mjs` (**P2**) →
+**Migration scripts:** `export-engagement.mjs` →
 `production-engagement.json` `{ checkIns, rewards }`;
 `migrate-engagement.mjs --file production-engagement.json`.
 **Check-in facts only** — `coins_awarded` is carried as a number but **no new
@@ -878,8 +882,10 @@ Target freeze length: **under 1 hour**. Nothing else changes in this window.
 **Exact commands**
 
 ```bash
-# EXPORT — NO EXPORTER EXISTS. Build export-engagement.mjs (task P2).
-# STAGING (proven, migrate step):
+# EXPORT (exporter exists — Step 22; { checkIns, rewards }):
+BASE44_APP_ID=<id> BASE44_ADMIN_TOKEN=<token> \
+  node scripts/migration/export-engagement.mjs --out staging-engagement.json
+# STAGING (migrate step):
 MIGRATION_TARGET=staging SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… \
   node scripts/migration/migrate-engagement.mjs --file staging-engagement.json          # dry run
 … node scripts/migration/migrate-engagement.mjs --file staging-engagement.json --apply  # apply
@@ -954,7 +960,7 @@ COMMAND TO BE DEFINED DURING PRODUCTION-SETUP IMPLEMENTATION
 **Prerequisites**
 - Batches 1–7 enabled and soaked.
 - Exporters exist: `export-verification.mjs`, `export-bookings.mjs`,
-  `export-subscriptions.mjs`, `export-promotions.mjs` (no P2 work needed).
+  `export-subscriptions.mjs`, `export-promotions.mjs`.
 - Task **P4**: the Base44 `Promotion` row-count check done and the
   migrate/defer/remove decision made.
 - `BASE44_ADMIN_TOKEN` available (verification pulls private files via Base44
@@ -1229,7 +1235,7 @@ When something is wrong after a flag flip:
 | Storage buckets (3) | `uploads` (public, owner-write), `media` (public, service-write-only), `verification` (private) |
 | Migration gate | `MIGRATION_TARGET ∈ {local, staging}` today; production path = task **P1** |
 | Exporters present | users, bookings, business-applications, promotions, subscriptions, verification |
-| Exporters to build (P2) | venues, events, artists, social, content, engagement |
+| Exporters (12, all present) | users, venues, events, artists, social, content, engagement, business-applications, verification, bookings, subscriptions, promotions |
 | Rollback | unset flags → rebuild → redeploy |
 | One-way risk | Batch 1 (auth) |
 | Irreversible-writes risk | Batch 7 (coin ledger) → short write freeze |

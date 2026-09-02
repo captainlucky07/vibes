@@ -126,7 +126,7 @@ Verified: two consecutive `--apply` runs leave `auth.users`, `profiles`,
 
 ### 0. Prerequisites
 
-- The Supabase **staging** project exists and migrations `0001–0017` are pushed
+- The Supabase **staging** project exists and migrations `0001–0019` are pushed
   (`supabase link --project-ref <ref>` → `supabase db push`), or a local stack
   (`npx supabase start`).
 - You have the staging **service role** key and URL. Keep them in your shell env
@@ -885,7 +885,7 @@ five source domains — migrate them (and their data) first. Ranking
 - [ ] Manually review the admin list; decide `--confirm-admins`.
 - [ ] Comms drafted: email + in-app banner for the cutover week explaining the
       one-time password reset. Google-OAuth users unaffected.
-- [ ] Production Supabase project has `0001–0017` pushed, `[auth.external.google]`
+- [ ] Production Supabase project has `0001–0019` pushed, `[auth.external.google]`
       configured with real credentials, redirect URLs set.
 - [ ] `MIGRATION_TARGET` is intentionally **not** wired for production in this
       tool — a production run is a deliberate, separately-approved step.

@@ -789,6 +789,14 @@ Local notes:
 
 ## 8. Production cutover rules
 
+> The batch-by-batch operational plan lives in
+> [`docs/CUTOVER-RUNBOOK.md`](CUTOVER-RUNBOOK.md); the infrastructure it depends
+> on (Vercel, the production Supabase project, GitHub CI/CD, the guarded
+> production migration path) is specified in
+> [`docs/PRODUCTION-SETUP.md`](PRODUCTION-SETUP.md), which also records the
+> resolved cutover decisions. This section is the invariant policy those docs
+> implement.
+
 **No production cutover without explicit, per-domain approval.**
 
 A domain may be switched to Supabase in production only when **all** hold:
